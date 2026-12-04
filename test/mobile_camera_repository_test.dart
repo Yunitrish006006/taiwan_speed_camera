@@ -38,7 +38,8 @@ void main() {
         mobile: true,
         client: MockClient((request) async {
           calls++;
-          expect(request.url.path, startsWith('/api/speed-cameras/mobile/'));
+          expect(request.url.path, startsWith('/api/speed-cameras/'));
+          expect(request.url.queryParameters['dataset'], 'mobile');
           if (fail) return http.Response('offline', 503);
           if (request.url.path.endsWith('/manifest')) {
             return http.Response(
