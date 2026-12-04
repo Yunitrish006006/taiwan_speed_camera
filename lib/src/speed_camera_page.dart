@@ -65,6 +65,10 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
   bool _starting = false;
   bool _stopping = false;
   bool _continueInBackground = false;
+  bool _drivingPreferencesReady = false;
+  static const _voiceEnabledKey = 'speed_camera_voice_enabled_v1';
+  static const _backgroundEnabledKey = 'speed_camera_background_enabled_v1';
+  static const _overlayEnabledKey = 'speed_camera_overlay_enabled_v1';
   static const _overlay = MethodChannel('taiwan_brawl/speed_overlay');
   static const _sizeKey = 'speed_camera_overlay_speed_sp';
   static const _minSize = 32;
@@ -109,7 +113,44 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
 
   bool _overlayEnabled = false;
   bool _awaitingOverlayPermission = false;
+  String? _drivingSettingsMessage;
   bool get _backgroundSession => _continueInBackground || _overlayEnabled;
+
+  Future<void> _loadDrivingPreferences() async {
+    final preferences = await SharedPreferences.getInstance();
+    if (!mounted) return;
+    setState(() {
+      _voiceEnabled = preferences.getBool(_voiceEnabledKey) ?? true;
+      _continueInBackground =
+          preferences.getBool(_backgroundEnabledKey) ?? false;
+      _overlayEnabled =
+          widget.androidOverlayAvailable &&
+          !kIsWeb &&
+          defaultTargetPlatform == TargetPlatform.android &&
+          (preferences.getBool(_overlayEnabledKey) ?? false);
+      _drivingPreferencesReady = true;
+    });
+    _catalogRevision.value++;
+  }
+
+  Future<void> _saveDrivingOption(String key, bool value) async {
+    final preferences = await SharedPreferences.getInstance();
+    if (!await preferences.setBool(key, value)) {
+      if (mounted) {
+        setState(() => _drivingSettingsMessage = '無法儲存設定，請再試一次。');
+        _catalogRevision.value++;
+      }
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      _drivingSettingsMessage = null;
+      if (key == _voiceEnabledKey) _voiceEnabled = value;
+      if (key == _backgroundEnabledKey) _continueInBackground = value;
+      if (key == _overlayEnabledKey) _overlayEnabled = value;
+    });
+    _catalogRevision.value++;
+  }
 
   Future<void> _enableOverlay(bool enable) async {
     try {
@@ -119,20 +160,24 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
         await _overlay.invokeMethod<void>('settings');
         return;
       }
-      if (mounted) setState(() => _overlayEnabled = enable);
+      await _saveDrivingOption(_overlayEnabledKey, enable);
     } on PlatformException {
-      if (mounted) setState(() => _message = '無法開啟浮窗，請檢查系統權限。');
+      if (mounted) {
+        setState(() => _drivingSettingsMessage = '無法開啟浮窗，請檢查系統權限。');
+        _catalogRevision.value++;
+      }
     }
   }
 
   Future<void> _finishOverlayPermission() async {
     _awaitingOverlayPermission = false;
     final allowed = await _overlay.invokeMethod<bool>('allowed') == true;
-    if (mounted) {
-      setState(() {
-        _overlayEnabled = allowed;
-        if (!allowed) _message = '開啟桌面浮窗需要允許「顯示在其他應用程式上層」。';
-      });
+    if (!mounted) return;
+    if (allowed) {
+      await _saveDrivingOption(_overlayEnabledKey, true);
+    } else {
+      setState(() => _drivingSettingsMessage = '開啟桌面浮窗需要允許「顯示在其他應用程式上層」。');
+      _catalogRevision.value++;
     }
   }
 
@@ -204,7 +249,8 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
                         subtitle: Text(
                           _mobileLoading
                               ? '正在下載…'
-                              : '目前涵蓋彰化縣和美、芳苑分局；公告地點不代表當下正在執法。'
+                              : '公告地點不代表當下正在執法。'
+                                    '${_mobileCatalog?.coverage == null ? '' : '\n資料範圍：${_mobileCatalog!.coverage}'}'
                                     '${_mobileCatalog == null ? '' : '\n已下載 ${_mobileCatalog!.points.length} 筆，資料更新：${_formatCatalogDate(_mobileCatalog!.generatedAt)}'}',
                         ),
                         value: _mobileEnabled,
@@ -222,6 +268,65 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
                           icon: const Icon(Icons.sync),
                           label: const Text('更新移動式測速資料'),
                         ),
+                      const SizedBox(height: 24),
+                      const Divider(),
+                      Text(
+                        '行車設定',
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      if (_nativeMobile)
+                        SwitchListTile(
+                          key: const ValueKey('voiceEnabledSetting'),
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('語音提醒'),
+                          value: _voiceEnabled,
+                          onChanged:
+                              !_drivingPreferencesReady ||
+                                  _tracking ||
+                                  _starting ||
+                                  _stopping
+                              ? null
+                              : (value) =>
+                                    _saveDrivingOption(_voiceEnabledKey, value),
+                        ),
+                      if (_supportsBackground)
+                        SwitchListTile(
+                          key: const ValueKey('backgroundEnabledSetting'),
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('鎖定螢幕後繼續行車模式'),
+                          subtitle: _overlayEnabled
+                              ? const Text('使用桌面浮窗時會保持背景定位。')
+                              : null,
+                          value: _backgroundSession,
+                          onChanged:
+                              !_drivingPreferencesReady ||
+                                  _tracking ||
+                                  _starting ||
+                                  _stopping ||
+                                  _overlayEnabled
+                              ? null
+                              : (value) => _saveDrivingOption(
+                                  _backgroundEnabledKey,
+                                  value,
+                                ),
+                        ),
+                      if (_supportsBackground && hasOverlaySettings)
+                        SwitchListTile(
+                          key: const ValueKey('overlayEnabledSetting'),
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('桌面測速浮窗'),
+                          subtitle: const Text('開始行車後可在其他畫面顯示，長按拖曳可移動。'),
+                          value: _overlayEnabled,
+                          onChanged:
+                              !_drivingPreferencesReady ||
+                                  _tracking ||
+                                  _starting ||
+                                  _stopping
+                              ? null
+                              : _enableOverlay,
+                        ),
+                      if (_drivingSettingsMessage != null)
+                        Text(_drivingSettingsMessage!),
                       if (hasOverlaySettings) ...[
                         const SizedBox(height: 24),
                         const Divider(),
@@ -383,6 +488,7 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
 
   bool _voiceEnabled = true;
   bool _speaking = false;
+  String? _pendingSpeech;
   int _session = 0;
   String? _message;
   String? _voiceMessage;
@@ -408,6 +514,7 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
         widget.mobileRepository ??
         SpeedCameraRepository(baseUrl: widget.apiBaseUrl, mobile: true);
     unawaited(_loadMobilePreference());
+    unawaited(_loadDrivingPreferences());
     unawaited(_loadCatalog());
     if (widget.androidOverlayAvailable &&
         !kIsWeb &&
@@ -576,6 +683,7 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
     if (_tracking ||
         _starting ||
         _stopping ||
+        !_drivingPreferencesReady ||
         !_isVisible ||
         _catalog == null) {
       return;
@@ -586,6 +694,10 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
       _message = null;
     });
     try {
+      if (_overlayEnabled &&
+          await _overlay.invokeMethod<bool>('allowed') != true) {
+        throw StateError('桌面浮窗權限已關閉，請到測速設定重新啟用。');
+      }
       if (!await Geolocator.isLocationServiceEnabled()) {
         throw StateError('請先開啟手機定位服務。');
       }
@@ -656,7 +768,8 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
     _fixTimeout = Timer(const Duration(seconds: 12), () {
       if (!mounted || session != _session) return;
       _motion.reset();
-      _alerts.shouldSpeak(null, DateTime.now());
+      _alerts.invalidate();
+      _pendingSpeech = null;
       setState(() {
         _position = null;
         _measuredSpeed = null;
@@ -664,12 +777,16 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
       });
       unawaited(_updateOverlay());
     });
-    final candidates =
+    final reliableMotion =
         motionSpeed != null &&
-            motionSpeed >= 2.5 &&
-            position.headingAccuracy.isFinite &&
-            position.headingAccuracy >= 0 &&
-            position.headingAccuracy <= 45
+        motionSpeed >= 2.5 &&
+        position.headingAccuracy.isFinite &&
+        position.headingAccuracy >= 0 &&
+        position.headingAccuracy <= 45 &&
+        position.accuracy.isFinite &&
+        position.accuracy >= 0 &&
+        position.accuracy <= 50;
+    final candidates = reliableMotion
         ? SpeedCameraDetector.findAhead(
             [
               ...catalog.points,
@@ -680,6 +797,7 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
             longitude: position.longitude,
             accuracyMeters: position.accuracy,
             headingDegrees: position.heading,
+            radiusMeters: 1000,
           )
         : const <SpeedCameraCandidate>[];
     final matcher = widget.roadMatcher;
@@ -695,25 +813,41 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
       final cameraRoad = matcher?.cameraRoadId(candidate.point.id);
       return roadId == null || cameraRoad == null || roadId == cameraRoad;
     }).firstOrNull;
-    final hasRoadEvidence =
-        matcher == null ||
-        (roadId != null &&
-            closest != null &&
-            matcher.cameraRoadId(closest.point.id) == roadId);
+    final voiceCandidate = selectVoiceCandidate(
+      candidates,
+      allows: (candidate) =>
+          matcher == null ||
+          (roadId != null &&
+              matcher.cameraRoadId(candidate.point.id) == roadId),
+    );
     setState(() {
       _position = position;
       _measuredSpeed = motionSpeed;
       _nearest = closest;
     });
     unawaited(_updateOverlay());
-    if (_nativeMobile &&
-        _voiceEnabled &&
-        !_speaking &&
-        _alerts.shouldSpeak(
-          hasRoadEvidence ? closest : null,
-          position.timestamp,
-        )) {
-      unawaited(_speak(session, mobile: closest?.point.isMobile == true));
+    if (_nativeMobile && _voiceEnabled && reliableMotion) {
+      final tracked = _alerts.trackedPoint;
+      final trackedDistance = tracked == null
+          ? null
+          : SpeedCameraDetector.distanceMeters(
+              position.latitude,
+              position.longitude,
+              tracked.latitude,
+              tracked.longitude,
+            );
+      final event = _alerts.update(
+        voiceCandidate,
+        position.timestamp,
+        trackedDistance: trackedDistance,
+      );
+      if (event != null) {
+        if (_speaking) {
+          _pendingSpeech = event.speech;
+        } else {
+          unawaited(_speak(session, speech: event.speech));
+        }
+      }
     }
   }
 
@@ -738,7 +872,10 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
     return false;
   }
 
-  Future<void> _speak(int session, {bool mobile = false}) async {
+  Future<void> _speak(
+    int session, {
+    String speech = '固定測速照相，限速60，800公尺',
+  }) async {
     setState(() {
       _speaking = true;
       _voiceMessage = null;
@@ -750,10 +887,7 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
       }
       await _tts.setSpeechRate(0.47);
       if (!mounted || session != _session) return;
-      final result = await _tts.speak(
-        mobile ? '前方為移動式測速公告地點，請留意道路速限。' : '附近有公告測速執法地點，請留意道路速限。',
-        focus: true,
-      );
+      final result = await _tts.speak(speech, focus: true);
       if (result != 1) throw StateError('speech failed');
     } catch (_) {
       if (mounted && session == _session) {
@@ -762,13 +896,24 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
         });
       }
     } finally {
-      if (mounted) setState(() => _speaking = false);
+      if (mounted) {
+        setState(() => _speaking = false);
+        final pending = _pendingSpeech;
+        _pendingSpeech = null;
+        if (pending != null &&
+            session == _session &&
+            _tracking &&
+            _voiceEnabled) {
+          unawaited(_speak(session, speech: pending));
+        }
+      }
     }
   }
 
   Future<void> _stopTracking({String? message}) async {
     if ((!_tracking && !_starting) || _stopping) return;
     ++_session;
+    _pendingSpeech = null;
     setState(() {
       _starting = false;
       _tracking = false;
@@ -974,48 +1119,7 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
                   style: const TextStyle(color: Color(0xFFFFC89A)),
                 ),
               ),
-            if (_supportsBackground &&
-                widget.androidOverlayAvailable &&
-                defaultTargetPlatform == TargetPlatform.android) ...[
-              SwitchListTile(
-                title: const Text(
-                  '桌面測速浮窗',
-                  style: TextStyle(color: Colors.white),
-                ),
-                subtitle: const Text(
-                  '開始行車後回到桌面即可查看，長按拖曳可移動。',
-                  style: TextStyle(color: Colors.white70),
-                ),
-                value: _overlayEnabled,
-                onChanged: _tracking || _starting || _stopping
-                    ? null
-                    : _enableOverlay,
-              ),
-            ],
-            if (_supportsBackground) ...[
-              SwitchListTile(
-                title: const Text(
-                  '鎖定螢幕後繼續本次行程',
-                  style: TextStyle(color: Colors.white),
-                ),
-                value: _backgroundSession,
-                onChanged:
-                    _tracking || _starting || _stopping || _overlayEnabled
-                    ? null
-                    : (value) => setState(() => _continueInBackground = value),
-              ),
-            ],
             if (_nativeMobile) ...[
-              SwitchListTile(
-                title: const Text(
-                  '語音提醒',
-                  style: TextStyle(color: Colors.white),
-                ),
-                value: _voiceEnabled,
-                onChanged: _tracking || _starting || _stopping
-                    ? null
-                    : (value) => setState(() => _voiceEnabled = value),
-              ),
               OutlinedButton.icon(
                 onPressed: _speaking || _starting || _stopping
                     ? null
@@ -1043,6 +1147,7 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
                 onPressed:
                     _starting ||
                         _stopping ||
+                        !_drivingPreferencesReady ||
                         (_speaking && !_tracking) ||
                         (!_tracking && (_loading || catalog == null))
                     ? null

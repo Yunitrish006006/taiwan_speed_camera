@@ -111,9 +111,20 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        if (overlay) {
+        if (background) {
           await tester.tap(find.byTooltip('測速設定'));
           await tester.pumpAndSettle();
+          final toggle = find.byKey(
+            ValueKey(
+              overlay ? 'overlayEnabledSetting' : 'backgroundEnabledSetting',
+            ),
+          );
+          await tester.ensureVisible(toggle);
+          await tester.tap(toggle);
+          await tester.pumpAndSettle();
+        }
+        if (overlay) {
+          await tester.ensureVisible(find.byType(Slider).first);
           expect(find.text('浮窗車速數字大小：80 sp'), findsOneWidget);
           await tester.tapAt(
             tester.getRect(find.byType(Slider).first).centerRight -
@@ -140,13 +151,46 @@ void main() {
           expect(appearance.getInt('speed_camera_overlay_transparency'), 50);
           expect(appearance.getInt('speed_camera_overlay_ink'), 0xffffd54f);
           expect(appearance.getInt('speed_camera_overlay_fill'), 0xff000000);
+        }
+        if (background) {
           await tester.pageBack();
           await tester.pumpAndSettle();
         }
-        if (background) {
-          final toggle = find.text(overlay ? '桌面測速浮窗' : '鎖定螢幕後繼續本次行程');
-          await tester.ensureVisible(toggle);
-          await tester.tap(toggle);
+        if (overlay) {
+          expect(
+            find.byKey(const ValueKey('overlayEnabledSetting')),
+            findsNothing,
+          );
+          await tester.tap(find.byTooltip('測速設定'));
+          await tester.pumpAndSettle();
+          final voice = find.byKey(const ValueKey('voiceEnabledSetting'));
+          await tester.ensureVisible(voice);
+          await tester.tap(voice);
+          await tester.pumpAndSettle();
+          await tester.pumpWidget(const SizedBox());
+          await tester.pumpAndSettle();
+          await tester.pumpWidget(
+            MaterialApp(
+              home: SpeedCameraPage(
+                apiBaseUrl: 'https://example.test',
+                backgroundLocationAvailable: true,
+                androidOverlayAvailable: true,
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(location.settings, isNull);
+          await tester.tap(find.byTooltip('測速設定'));
+          await tester.pumpAndSettle();
+          expect(tester.widget<SwitchListTile>(voice).value, isFalse);
+          final savedOverlay = find.byKey(
+            const ValueKey('overlayEnabledSetting'),
+          );
+          expect(tester.widget<SwitchListTile>(savedOverlay).value, isTrue);
+          await tester.ensureVisible(voice);
+          await tester.tap(voice);
+          await tester.pumpAndSettle();
+          await tester.pageBack();
           await tester.pumpAndSettle();
         }
         if (exerciseFallback) {
@@ -202,7 +246,12 @@ void main() {
         expect(ttsCalls.where((call) => call.method == 'speak'), hasLength(1));
         location.positions.add(sample(120.9982, 0));
         await tester.pumpAndSettle();
-        expect(ttsCalls.where((call) => call.method == 'speak'), hasLength(1));
+        expect(
+          ttsCalls
+              .where((call) => call.method == 'speak')
+              .map((call) => call.arguments),
+          ['固定測速照相，限速未提供，300公尺', '200公尺'],
+        );
 
         tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
         await tester.pumpAndSettle();

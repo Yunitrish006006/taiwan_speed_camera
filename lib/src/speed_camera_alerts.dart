@@ -1,57 +1,164 @@
 import 'speed_camera_data.dart';
 
-/// Requires repeated approach samples and suppresses nearby duplicate records.
-/// GPS samples and alert history live only in memory for the current trip.
-class SpeedCameraAlerts {
-  SpeedCameraCandidate? _previous;
-  DateTime? _previousAt;
-  DateTime? _lastAlert;
-  final _announced = <String, DateTime>{};
-  final _nearbyAlerts = <SpeedCameraPoint, DateTime>{};
+/// Unknown directions remain visible but must not hide a later valid alert.
+SpeedCameraCandidate? selectVoiceCandidate(
+  Iterable<SpeedCameraCandidate> candidates, {
+  bool Function(SpeedCameraCandidate)? allows,
+}) => candidates
+    .where(
+      (candidate) =>
+          candidate.directionSupported && (allows == null || allows(candidate)),
+    )
+    .firstOrNull;
 
-  bool shouldSpeak(SpeedCameraCandidate? candidate, DateTime sampleTime) {
-    final previous = _previous;
+class SpeedCameraVoiceEvent {
+  const SpeedCameraVoiceEvent({
+    required this.point,
+    this.distanceMeters,
+    this.introduction = false,
+    this.passed = false,
+  });
+  final SpeedCameraPoint point;
+  final int? distanceMeters;
+  final bool introduction;
+  final bool passed;
+
+  String get speech {
+    if (passed) return '已通過測速照相';
+    final distance = '$distanceMeters公尺';
+    if (!introduction) return distance;
+    final kind = point.isMobile ? '移動測速照相' : '固定測速照相';
+    final limit = point.speedLimitKmh == null
+        ? '限速未提供'
+        : '限速${point.speedLimitKmh}';
+    return '$kind，$limit，$distance';
+  }
+}
+
+/// Tracks one approaching camera in memory; no location history is persisted.
+class SpeedCameraAlerts {
+  static const _thresholds = [100, 200, 300, 500, 800];
+  SpeedCameraPoint? _point;
+  double? _previousDistance;
+  double? _minimumDistance;
+  DateTime? _previousAt;
+  int? _lastThreshold;
+  int _movingAwaySamples = 0;
+  final _completed = <SpeedCameraPoint, DateTime>{};
+
+  SpeedCameraPoint? get trackedPoint => _point;
+
+  void invalidate() {
+    _point = null;
+    _previousDistance = null;
+    _minimumDistance = null;
+    _previousAt = null;
+    _lastThreshold = null;
+    _movingAwaySamples = 0;
+  }
+
+  SpeedCameraVoiceEvent? update(
+    SpeedCameraCandidate? candidate,
+    DateTime sampleTime, {
+    double? trackedDistance,
+  }) {
+    _completed.removeWhere(
+      (_, time) => sampleTime.difference(time) >= const Duration(minutes: 4),
+    );
+    final tracked = _point;
+    final lastAt = _previousAt;
+    if (tracked != null &&
+        trackedDistance != null &&
+        trackedDistance.isFinite &&
+        lastAt != null &&
+        sampleTime.isAfter(lastAt) &&
+        sampleTime.difference(lastAt) <= const Duration(seconds: 15)) {
+      final previous = _previousDistance;
+      final minimum = _minimumDistance;
+      if (_lastThreshold != null &&
+          minimum != null &&
+          minimum <= 60 &&
+          previous != null &&
+          trackedDistance >= minimum + 15 &&
+          trackedDistance > previous + 3) {
+        _movingAwaySamples++;
+        if (_movingAwaySamples >= 2) {
+          _completed[tracked] = sampleTime;
+          invalidate();
+          return SpeedCameraVoiceEvent(point: tracked, passed: true);
+        }
+      } else if (minimum == null || trackedDistance < minimum) {
+        _minimumDistance = trackedDistance;
+        _movingAwaySamples = 0;
+      } else {
+        _movingAwaySamples = 0;
+      }
+      if (candidate == null || candidate.point.id != tracked.id) {
+        _previousDistance = trackedDistance;
+        _previousAt = sampleTime;
+        if (trackedDistance > 1000 ||
+            (candidate != null &&
+                (_minimumDistance ?? trackedDistance) > 60 &&
+                candidate.distanceMeters + 100 < trackedDistance)) {
+          invalidate();
+        } else {
+          return null;
+        }
+      }
+    } else if (tracked != null &&
+        lastAt != null &&
+        (!sampleTime.isAfter(lastAt) ||
+            sampleTime.difference(lastAt) > const Duration(seconds: 15))) {
+      invalidate();
+    }
+
+    if (candidate == null || !candidate.directionSupported) return null;
+    final point = candidate.point;
+    if (_completed.keys.any(
+      (old) =>
+          old.id == point.id ||
+          SpeedCameraDetector.distanceMeters(
+                old.latitude,
+                old.longitude,
+                point.latitude,
+                point.longitude,
+              ) <=
+              90,
+    )) {
+      return null;
+    }
+    if (_point?.id != point.id) {
+      invalidate();
+      _point = point;
+    }
+    final previous = _previousDistance;
     final previousAt = _previousAt;
-    _previous = candidate;
+    _previousDistance = candidate.distanceMeters;
     _previousAt = sampleTime;
-    if (candidate == null ||
-        !candidate.directionSupported ||
-        candidate.distanceMeters > 400 ||
-        previous?.point.id != candidate.point.id ||
+    _minimumDistance =
+        _minimumDistance == null || candidate.distanceMeters < _minimumDistance!
+        ? candidate.distanceMeters
+        : _minimumDistance;
+    if (previous == null ||
         previousAt == null ||
         !sampleTime.isAfter(previousAt) ||
         sampleTime.difference(previousAt) > const Duration(seconds: 15) ||
-        previous!.distanceMeters - candidate.distanceMeters < 3) {
-      return false;
+        previous - candidate.distanceMeters < 3) {
+      return null;
     }
-
-    final last = _lastAlert;
-    if (last != null &&
-        sampleTime.difference(last) < const Duration(seconds: 20)) {
-      return false;
+    final threshold = _thresholds
+        .where((distance) => candidate.distanceMeters <= distance)
+        .firstOrNull;
+    if (threshold == null ||
+        (_lastThreshold != null && threshold >= _lastThreshold!)) {
+      return null;
     }
-    const rearm = Duration(minutes: 4);
-    _announced.removeWhere((_, time) => sampleTime.difference(time) >= rearm);
-    _nearbyAlerts.removeWhere(
-      (_, time) => sampleTime.difference(time) >= rearm,
+    final introduction = _lastThreshold == null;
+    _lastThreshold = threshold;
+    return SpeedCameraVoiceEvent(
+      point: point,
+      distanceMeters: threshold,
+      introduction: introduction,
     );
-    final point = candidate.point;
-    if (_announced.containsKey(point.id) ||
-        _nearbyAlerts.keys.any(
-          (other) =>
-              SpeedCameraDetector.distanceMeters(
-                point.latitude,
-                point.longitude,
-                other.latitude,
-                other.longitude,
-              ) <=
-              90,
-        )) {
-      return false;
-    }
-    _lastAlert = sampleTime;
-    _announced[point.id] = sampleTime;
-    _nearbyAlerts[point] = sampleTime;
-    return true;
   }
 }

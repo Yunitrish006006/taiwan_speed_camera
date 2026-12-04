@@ -13,6 +13,22 @@ SpeedCameraPoint point(String id, double longitude, String direction) =>
     );
 
 void main() {
+  test('unknown mobile direction does not block a later eligible warning', () {
+    final unknown = SpeedCameraCandidate(
+      point('mobile:unknown', 121.535, ''),
+      80,
+    );
+    final known = SpeedCameraCandidate(
+      point('npa7320:fixed', 121.536, '往東'),
+      150,
+      directionSupported: true,
+    );
+    expect(selectVoiceCandidate([unknown, known]), same(known));
+    expect(
+      selectVoiceCandidate([unknown, known], allows: (_) => false),
+      isNull,
+    );
+  });
   test('filters opposing compass labels, preserves unknown candidates', () {
     final result = SpeedCameraDetector.findAhead(
       [
@@ -35,24 +51,61 @@ void main() {
     ]);
   });
 
-  test('requires consecutive approach and suppresses a nearby duplicate', () {
+  test('announces requested thresholds once and confirms passage', () {
     final alerts = SpeedCameraAlerts();
     final time = DateTime.utc(2026, 11, 19);
-    final original = point('first', 121.535, '往東');
-    final duplicate = point('duplicate', 121.5352, '往東');
-    bool sample(SpeedCameraPoint point, double meters, int seconds) =>
-        alerts.shouldSpeak(
-          SpeedCameraCandidate(point, meters, directionSupported: true),
-          time.add(Duration(seconds: seconds)),
-        );
-
-    expect(sample(original, 380, 0), false);
-    expect(sample(original, 379, 3), false);
-    expect(sample(original, 340, 6), true);
-    expect(sample(original, 300, 9), false);
-    expect(sample(duplicate, 310, 56), false);
-    expect(sample(duplicate, 290, 59), false);
-    expect(sample(original, 380, 300), false);
-    expect(sample(original, 360, 303), true);
+    final original = point('npa7320:first', 121.535, '往東');
+    SpeedCameraVoiceEvent? sample(
+      double meters,
+      int seconds, {
+      bool ahead = true,
+    }) => alerts.update(
+      ahead
+          ? SpeedCameraCandidate(original, meters, directionSupported: true)
+          : null,
+      time.add(Duration(seconds: seconds)),
+      trackedDistance: alerts.trackedPoint == null ? null : meters,
+    );
+    expect(sample(850, 0), isNull);
+    expect(sample(795, 3)!.speech, '固定測速照相，限速60，800公尺');
+    expect(sample(792, 5), isNull);
+    expect(sample(490, 7)!.speech, '500公尺');
+    expect(sample(285, 9)!.speech, '300公尺');
+    expect(sample(195, 11)!.speech, '200公尺');
+    expect(sample(95, 13)!.speech, '100公尺');
+    expect(sample(45, 15), isNull);
+    expect(sample(61, 17, ahead: false), isNull);
+    expect(sample(80, 19, ahead: false)!.speech, '已通過測速照相');
+    expect(sample(85, 21, ahead: false), isNull);
+    expect(sample(150, 23), isNull);
   });
+
+  test(
+    'missed thresholds do not play a backlog and invalid fixes cannot pass',
+    () {
+      final alerts = SpeedCameraAlerts();
+      final time = DateTime.utc(2026, 11, 19);
+      final mobile = point('mobile:test', 121.535, '往東');
+      SpeedCameraVoiceEvent? sample(double meters, int seconds) =>
+          alerts.update(
+            SpeedCameraCandidate(mobile, meters, directionSupported: true),
+            time.add(Duration(seconds: seconds)),
+            trackedDistance: alerts.trackedPoint == null ? null : meters,
+          );
+      expect(sample(900, 0), isNull);
+      expect(sample(750, 2)!.speech, '移動測速照相，限速60，800公尺');
+      expect(sample(250, 4)!.speech, '300公尺');
+      expect(sample(245, 6), isNull);
+      sample(40, 8);
+      alerts.invalidate();
+      expect(
+        alerts.update(
+          null,
+          time.add(const Duration(seconds: 10)),
+          trackedDistance: 100,
+        ),
+        isNull,
+      );
+    },
+  );
 }

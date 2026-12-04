@@ -63,11 +63,13 @@ class SpeedCameraCatalog {
     required this.version,
     required this.generatedAt,
     required this.points,
+    this.coverage,
   });
 
   final String version;
   final String generatedAt;
   final List<SpeedCameraPoint> points;
+  final String? coverage;
 
   factory SpeedCameraCatalog.fromJson(
     Map<String, dynamic> json, {
@@ -107,6 +109,7 @@ class SpeedCameraCatalog {
       version: version,
       generatedAt: generatedAt,
       points: List.unmodifiable(points),
+      coverage: json['coverage'] is String ? json['coverage'] as String : null,
     );
   }
 }
