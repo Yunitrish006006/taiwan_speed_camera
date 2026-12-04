@@ -21,11 +21,15 @@ class SpeedCameraPage extends StatefulWidget {
     this.backgroundLocationAvailable = false,
     this.roadMatcher,
     this.androidOverlayAvailable = false,
+    this.repository,
   });
   final String apiBaseUrl;
   final bool backgroundLocationAvailable;
   final bool androidOverlayAvailable;
   final SpeedCameraRoadMatcher? roadMatcher;
+
+  /// When supplied, the page owns and disposes this repository.
+  final SpeedCameraRepository? repository;
 
   @override
   State<SpeedCameraPage> createState() => _SpeedCameraPageState();
@@ -45,6 +49,7 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
   double? _measuredSpeed;
   SpeedCameraCandidate? _nearest;
   bool _loading = true;
+  final ValueNotifier<int> _catalogRevision = ValueNotifier(0);
   bool _tracking = false;
   bool _starting = false;
   bool _stopping = false;
@@ -125,6 +130,11 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
     if (!mounted) return;
     var size =
         preferences.getInt(_sizeKey)?.clamp(_minSize, _maxSize) ?? _defaultSize;
+    String? updateStatus;
+    final hasOverlaySettings =
+        widget.androidOverlayAvailable &&
+        !kIsWeb &&
+        defaultTargetPlatform == TargetPlatform.android;
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (context) => Scaffold(
@@ -132,119 +142,172 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
           body: SafeArea(
             child: StatefulBuilder(
               builder: (context, updatePreview) {
-                return ListView(
-                  padding: const EdgeInsets.all(20),
-                  children: [
-                    Text(
-                      '浮窗車速數字大小：$size sp',
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
-                    Slider(
-                      min: _minSize.toDouble(),
-                      max: _maxSize.toDouble(),
-                      divisions: (_maxSize - _minSize) ~/ 4,
-                      value: size.toDouble(),
-                      label: '$size sp',
-                      onChanged: (value) =>
-                          updatePreview(() => size = value.round()),
-                      onChangeEnd: (value) async {
-                        _overlaySize = value.round();
-                        await preferences.setInt(_sizeKey, _overlaySize);
-                        if (mounted) await _updateOverlay();
-                      },
-                    ),
-                    Text('背景透明度：$_transparency%'),
-                    Slider(
-                      key: const ValueKey('overlayTransparency'),
-                      min: 0,
-                      max: 100,
-                      divisions: 20,
-                      value: _transparency.toDouble(),
-                      label: '$_transparency%',
-                      onChanged: (v) =>
-                          updatePreview(() => _transparency = v.round()),
-                      onChangeEnd: (v) async {
-                        await preferences.setInt(_transparencyKey, v.round());
-                        if (mounted) await _updateOverlay();
-                      },
-                    ),
-                    for (final isInk in [true, false])
-                      ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: Text(isInk ? '字體顏色' : '背景顏色'),
-                        trailing: DropdownButton<int>(
-                          key: ValueKey(isInk ? 'overlayInk' : 'overlayFill'),
-                          value: isInk ? _ink : _fill,
-                          items: [
-                            for (final entry in _palette.entries)
-                              DropdownMenuItem(
-                                value: entry.key,
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Container(
-                                      width: 18,
-                                      height: 18,
-                                      decoration: BoxDecoration(
-                                        color: Color(entry.key),
-                                        shape: BoxShape.circle,
-                                        border: Border.all(color: Colors.grey),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Text(entry.value),
-                                  ],
+                return ValueListenableBuilder<int>(
+                  valueListenable: _catalogRevision,
+                  builder: (context, _, _) => ListView(
+                    padding: const EdgeInsets.all(20),
+                    children: [
+                      Text(
+                        '測速資料',
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        _catalog == null
+                            ? '資料最後更新：尚無資料'
+                            : '資料最後更新：${_formatCatalogDate(_catalog!.generatedAt)}',
+                      ),
+                      const SizedBox(height: 8),
+                      FilledButton.icon(
+                        key: const ValueKey('refreshSpeedCameraData'),
+                        onPressed: _loading
+                            ? null
+                            : () async {
+                                updatePreview(() => updateStatus = null);
+                                await _loadCatalog();
+                                if (!context.mounted) return;
+                                updatePreview(() {
+                                  updateStatus = _message ?? '資料已更新或已是最新版本。';
+                                });
+                              },
+                        icon: _loading
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
                                 ),
-                              ),
-                          ],
-                          onChanged: (value) async {
-                            if (value == null) return;
-                            updatePreview(() {
-                              if (isInk) {
-                                _ink = value;
-                              } else {
-                                _fill = value;
-                              }
-                            });
+                              )
+                            : const Icon(Icons.sync_rounded),
+                        label: Text(_loading ? '正在檢查更新…' : '更新測速資料'),
+                      ),
+                      if (updateStatus != null) ...[
+                        const SizedBox(height: 8),
+                        Text(updateStatus!),
+                      ],
+                      if (hasOverlaySettings) ...[
+                        const SizedBox(height: 24),
+                        const Divider(),
+                        const SizedBox(height: 16),
+                        Text(
+                          '浮窗車速數字大小：$size sp',
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                        Slider(
+                          min: _minSize.toDouble(),
+                          max: _maxSize.toDouble(),
+                          divisions: (_maxSize - _minSize) ~/ 4,
+                          value: size.toDouble(),
+                          label: '$size sp',
+                          onChanged: (value) =>
+                              updatePreview(() => size = value.round()),
+                          onChangeEnd: (value) async {
+                            _overlaySize = value.round();
+                            await preferences.setInt(_sizeKey, _overlaySize);
+                            if (mounted) await _updateOverlay();
+                          },
+                        ),
+                        Text('背景透明度：$_transparency%'),
+                        Slider(
+                          key: const ValueKey('overlayTransparency'),
+                          min: 0,
+                          max: 100,
+                          divisions: 20,
+                          value: _transparency.toDouble(),
+                          label: '$_transparency%',
+                          onChanged: (v) =>
+                              updatePreview(() => _transparency = v.round()),
+                          onChangeEnd: (v) async {
                             await preferences.setInt(
-                              isInk ? _inkKey : _fillKey,
-                              value,
+                              _transparencyKey,
+                              v.round(),
                             );
                             if (mounted) await _updateOverlay();
                           },
                         ),
-                      ),
-                    const SizedBox(height: 16),
-                    Center(
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: Color(
-                            _fill,
-                          ).withValues(alpha: 1 - _transparency / 100),
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 8,
+                        for (final isInk in [true, false])
+                          ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            title: Text(isInk ? '字體顏色' : '背景顏色'),
+                            trailing: DropdownButton<int>(
+                              key: ValueKey(
+                                isInk ? 'overlayInk' : 'overlayFill',
+                              ),
+                              value: isInk ? _ink : _fill,
+                              items: [
+                                for (final entry in _palette.entries)
+                                  DropdownMenuItem(
+                                    value: entry.key,
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Container(
+                                          width: 18,
+                                          height: 18,
+                                          decoration: BoxDecoration(
+                                            color: Color(entry.key),
+                                            shape: BoxShape.circle,
+                                            border: Border.all(
+                                              color: Colors.grey,
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Text(entry.value),
+                                      ],
+                                    ),
+                                  ),
+                              ],
+                              onChanged: (value) async {
+                                if (value == null) return;
+                                updatePreview(() {
+                                  if (isInk) {
+                                    _ink = value;
+                                  } else {
+                                    _fill = value;
+                                  }
+                                });
+                                await preferences.setInt(
+                                  isInk ? _inkKey : _fillKey,
+                                  value,
+                                );
+                                if (mounted) await _updateOverlay();
+                              },
+                            ),
                           ),
-                          child: FittedBox(
-                            fit: BoxFit.scaleDown,
-                            child: Text(
-                              '88',
-                              semanticsLabel: '車速數字預覽',
-                              style: TextStyle(
-                                color: Color(_ink),
-                                fontWeight: FontWeight.bold,
-                                height: 1.1,
-                                fontSize: size.toDouble(),
+                        const SizedBox(height: 16),
+                        Center(
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: Color(
+                                _fill,
+                              ).withValues(alpha: 1 - _transparency / 100),
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 8,
+                              ),
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text(
+                                  '88',
+                                  semanticsLabel: '車速數字預覽',
+                                  style: TextStyle(
+                                    color: Color(_ink),
+                                    fontWeight: FontWeight.bold,
+                                    height: 1.1,
+                                    fontSize: size.toDouble(),
+                                  ),
+                                ),
                               ),
                             ),
                           ),
                         ),
-                      ),
-                    ),
-                  ],
+                      ],
+                    ],
+                  ),
                 );
               },
             ),
@@ -252,6 +315,14 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
         ),
       ),
     );
+  }
+
+  String _formatCatalogDate(String value) {
+    final date = DateTime.tryParse(value)?.toLocal();
+    if (date == null) return value;
+    String two(int number) => number.toString().padLeft(2, '0');
+    return '${date.year}/${two(date.month)}/${two(date.day)} '
+        '${two(date.hour)}:${two(date.minute)}';
   }
 
   Future<void> _updateOverlay() async {
@@ -294,7 +365,8 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _repository = SpeedCameraRepository(baseUrl: widget.apiBaseUrl);
+    _repository =
+        widget.repository ?? SpeedCameraRepository(baseUrl: widget.apiBaseUrl);
     unawaited(_loadCatalog());
     if (widget.androidOverlayAvailable &&
         !kIsWeb &&
@@ -321,6 +393,7 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
       _loading = true;
       _message = null;
     });
+    _catalogRevision.value++;
     try {
       final catalog = await _repository.refresh();
       if (!mounted) return;
@@ -328,6 +401,7 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
         _catalog = catalog;
         _loading = false;
       });
+      _catalogRevision.value++;
     } catch (_) {
       final backup = await _repository.readCached();
       if (!mounted) return;
@@ -338,6 +412,7 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
             ? '目前沒有可用的官方測速資料，請稍後再試。'
             : '連線失敗，繼續使用已下載的離線資料。';
       });
+      _catalogRevision.value++;
     }
   }
 
@@ -605,6 +680,7 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
     WidgetsBinding.instance.removeObserver(this);
     unawaited(_releaseTracking());
     _repository.dispose();
+    _catalogRevision.dispose();
     super.dispose();
   }
 
@@ -647,18 +723,10 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
         foregroundColor: Colors.white,
         title: const Text('行車測速提醒'),
         actions: [
-          if (widget.androidOverlayAvailable &&
-              !kIsWeb &&
-              defaultTargetPlatform == TargetPlatform.android)
-            IconButton(
-              onPressed: _openSettings,
-              icon: const Icon(Icons.settings_outlined),
-              tooltip: '測速設定',
-            ),
           IconButton(
-            onPressed: _loading ? null : _loadCatalog,
-            icon: const Icon(Icons.sync_rounded),
-            tooltip: '檢查資料更新',
+            onPressed: _openSettings,
+            icon: const Icon(Icons.settings_outlined),
+            tooltip: '測速設定',
           ),
         ],
       ),
@@ -864,7 +932,7 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
                   ? '正在取得官方資料…'
                   : catalog == null
                   ? '尚無可用測速資料'
-                  : '警政署公開資料：${catalog.points.length} 處｜更新時間 ${catalog.generatedAt}',
+                  : '警政署公開資料：${catalog.points.length} 處',
               style: const TextStyle(color: Color(0xFF8FA2BA), fontSize: 12),
             ),
             const SizedBox(height: 12),
