@@ -543,6 +543,9 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
         'speed': _measuredSpeed == null
             ? null
             : (_measuredSpeed! * 3.6).clamp(0, 250).round(),
+        'sampleTimeMs': _measuredSpeed == null
+            ? null
+            : _position?.timestamp.millisecondsSinceEpoch,
         'distance': _nearest?.distanceMeters.round(),
         'limit': _nearest?.point.speedLimitKmh,
       });
