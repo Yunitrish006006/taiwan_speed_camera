@@ -40,11 +40,12 @@ void main() {
           calls++;
           expect(request.url.path, startsWith('/api/speed-cameras/mobile/'));
           if (fail) return http.Response('offline', 503);
-          if (request.url.path.endsWith('/manifest'))
+          if (request.url.path.endsWith('/manifest')) {
             return http.Response(
               jsonEncode({'version': 'version-1', 'recordCount': 1}),
               200,
             );
+          }
           return http.Response.bytes(
             utf8.encode(jsonEncode(mobileSnapshot)),
             200,

@@ -517,8 +517,9 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
     try {
       final catalog = await _mobileRepository.refresh();
       final preferences = await SharedPreferences.getInstance();
-      if (!await preferences.setBool(_mobileEnabledKey, true))
+      if (!await preferences.setBool(_mobileEnabledKey, true)) {
         throw StateError('Unable to save setting');
+      }
       if (!mounted) return;
       setState(() {
         _mobileCatalog = catalog;
