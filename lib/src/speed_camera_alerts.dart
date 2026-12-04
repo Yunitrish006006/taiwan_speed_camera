@@ -27,7 +27,9 @@ class SpeedCameraVoiceEvent {
     if (passed) return '已通過測速照相';
     final distance = '$distanceMeters公尺';
     if (!introduction) return distance;
-    final kind = point.isMobile ? '移動測速照相' : '固定測速照相';
+    final kind = point.isOsm
+        ? '社群測速照相'
+        : (point.isMobile ? '移動測速照相' : '固定測速照相');
     final limit = point.speedLimitKmh == null
         ? '限速未提供'
         : '限速${point.speedLimitKmh}';

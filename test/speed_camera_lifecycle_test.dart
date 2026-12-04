@@ -119,7 +119,11 @@ void main() {
               overlay ? 'overlayEnabledSetting' : 'backgroundEnabledSetting',
             ),
           );
-          await tester.ensureVisible(toggle);
+          await tester.scrollUntilVisible(
+            toggle,
+            160,
+            scrollable: find.byType(Scrollable).last,
+          );
           await tester.tap(toggle);
           await tester.pumpAndSettle();
         }
@@ -185,6 +189,11 @@ void main() {
           expect(tester.widget<SwitchListTile>(voice).value, isFalse);
           final savedOverlay = find.byKey(
             const ValueKey('overlayEnabledSetting'),
+          );
+          await tester.scrollUntilVisible(
+            savedOverlay,
+            120,
+            scrollable: find.byType(Scrollable).last,
           );
           expect(tester.widget<SwitchListTile>(savedOverlay).value, isTrue);
           await tester.ensureVisible(voice);

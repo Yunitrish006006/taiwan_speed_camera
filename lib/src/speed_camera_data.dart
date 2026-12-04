@@ -17,6 +17,7 @@ class SpeedCameraPoint {
   final String directionRaw;
   final int? speedLimitKmh;
   bool get isMobile => id.startsWith('mobile:');
+  bool get isOsm => id.startsWith('osm:');
 
   static SpeedCameraPoint fromJson(
     Map<String, dynamic> map, {
@@ -64,19 +65,25 @@ class SpeedCameraCatalog {
     required this.generatedAt,
     required this.points,
     this.coverage,
+    this.dataAsOf,
   });
 
   final String version;
   final String generatedAt;
   final List<SpeedCameraPoint> points;
   final String? coverage;
+  final String? dataAsOf;
 
   factory SpeedCameraCatalog.fromJson(
     Map<String, dynamic> json, {
     bool mobile = false,
+    bool osm = false,
   }) {
     if (json['schemaVersion'] != 1 ||
-        json['source'] != (mobile ? 'POLICE-MOBILE' : 'NPA-7320') ||
+        json['source'] !=
+            (osm
+                ? 'OSM-SPEED-CAMERA'
+                : (mobile ? 'POLICE-MOBILE' : 'NPA-7320')) ||
         json['points'] is! List ||
         json['recordCount'] != (json['points'] as List).length) {
       throw const FormatException('測速資料版本或內容格式錯誤');
@@ -91,7 +98,7 @@ class SpeedCameraCatalog {
           if (entry is! Map) throw const FormatException('測速點格式錯誤');
           final point = SpeedCameraPoint.fromJson(
             Map<String, dynamic>.from(entry),
-            idPrefix: mobile ? 'mobile:' : 'npa7320:',
+            idPrefix: osm ? 'osm:' : (mobile ? 'mobile:' : 'npa7320:'),
           );
           if (!ids.add(point.id)) throw const FormatException('測速點識別碼重複');
           return point;
@@ -110,6 +117,11 @@ class SpeedCameraCatalog {
       generatedAt: generatedAt,
       points: List.unmodifiable(points),
       coverage: json['coverage'] is String ? json['coverage'] as String : null,
+      dataAsOf:
+          json['dataAsOf'] is String &&
+              DateTime.tryParse(json['dataAsOf'] as String) != null
+          ? json['dataAsOf'] as String
+          : null,
     );
   }
 }
@@ -123,6 +135,40 @@ class SpeedCameraCandidate {
   final SpeedCameraPoint point;
   final double distanceMeters;
   final bool directionSupported;
+}
+
+/// Suppress only very close OSM candidates with compatible published details.
+/// This is a proximity heuristic, not proof that two sources describe one camera.
+List<SpeedCameraCandidate> suppressDuplicateOsm(
+  Iterable<SpeedCameraCandidate> input,
+) {
+  final candidates = input.toList(growable: false);
+  return candidates
+      .where((candidate) {
+        final point = candidate.point;
+        if (!point.isOsm) return true;
+        return !candidates.any((other) {
+          final official = other.point;
+          if (official.isOsm) return false;
+          if (point.speedLimitKmh != null &&
+              official.speedLimitKmh != null &&
+              point.speedLimitKmh != official.speedLimitKmh)
+            return false;
+          if (point.directionRaw.isNotEmpty &&
+              official.directionRaw.isNotEmpty &&
+              point.directionRaw != official.directionRaw &&
+              official.directionRaw != '雙向')
+            return false;
+          return SpeedCameraDetector.distanceMeters(
+                point.latitude,
+                point.longitude,
+                official.latitude,
+                official.longitude,
+              ) <=
+              12;
+        });
+      })
+      .toList(growable: false);
 }
 
 /// Spatial/heading candidate search only. Never claim road-level accuracy:
@@ -267,7 +313,9 @@ class SpeedCameraDetector {
         SpeedCameraCandidate(
           point,
           distance,
-          directionSupported: travelBearings != null,
+          directionSupported:
+              travelBearings != null ||
+              (point.isOsm && point.directionRaw.isEmpty),
         ),
       );
     }
