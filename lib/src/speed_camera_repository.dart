@@ -79,7 +79,9 @@ class SpeedCameraRepository {
     }
     final expectedVersion = metadata['version'] as String;
     final cached = await readCached();
-    if (cached != null && cached.version == expectedVersion) {
+    if (cached != null &&
+        cached.version == expectedVersion &&
+        (!osm || cached.dataAsOf == metadata['dataAsOf'])) {
       return cached;
     }
 

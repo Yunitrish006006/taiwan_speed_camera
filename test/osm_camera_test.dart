@@ -68,6 +68,7 @@ void main() {
       'schemaVersion': 1,
       'source': 'OSM-SPEED-CAMERA',
       'generatedAt': '2026-12-04T00:00:00Z',
+      'dataAsOf': '2026-12-03T00:00:00Z',
       'contentSha256': 'v1',
       'recordCount': 1,
       'points': [
@@ -81,14 +82,24 @@ void main() {
         },
       ],
     };
+    var sourceDate = '2026-12-03T00:00:00Z';
+    var snapshots = 0;
     final repo = SpeedCameraRepository(
       baseUrl: 'https://example.test',
       osm: true,
       client: MockClient((request) async {
         expect(request.url.queryParameters['dataset'], 'osm');
+        if (!request.url.path.endsWith('/manifest')) {
+          snapshots++;
+          snapshot['dataAsOf'] = sourceDate;
+        }
         return request.url.path.endsWith('/manifest')
             ? http.Response(
-                jsonEncode({'version': 'v1', 'recordCount': 1}),
+                jsonEncode({
+                  'version': 'v1',
+                  'recordCount': 1,
+                  'dataAsOf': sourceDate,
+                }),
                 200,
               )
             : http.Response.bytes(utf8.encode(jsonEncode(snapshot)), 200);
@@ -96,6 +107,9 @@ void main() {
     );
     expect((await repo.refresh()).points.single.isOsm, isTrue);
     expect((await repo.readCached())!.version, 'v1');
+    sourceDate = '2026-12-04T00:00:00Z';
+    expect((await repo.refresh()).dataAsOf, sourceDate);
+    expect(snapshots, 2);
     expect(
       (await SharedPreferences.getInstance()).getString(
         'speed_camera_npa7320_snapshot_v1',
