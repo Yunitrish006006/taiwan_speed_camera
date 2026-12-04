@@ -16,14 +16,18 @@ class SpeedCameraPoint {
   final String address;
   final String directionRaw;
   final int? speedLimitKmh;
+  bool get isMobile => id.startsWith('mobile:');
 
-  static SpeedCameraPoint fromJson(Map<String, dynamic> map) {
+  static SpeedCameraPoint fromJson(
+    Map<String, dynamic> map, {
+    String idPrefix = 'npa7320:',
+  }) {
     final lat = map['latitude'];
     final lng = map['longitude'];
     final id = map['id'];
     final address = map['address'];
     if (id is! String ||
-        !id.startsWith('npa7320:') ||
+        !id.startsWith(idPrefix) ||
         address is! String ||
         address.trim().isEmpty ||
         lat is! num ||
@@ -65,9 +69,12 @@ class SpeedCameraCatalog {
   final String generatedAt;
   final List<SpeedCameraPoint> points;
 
-  factory SpeedCameraCatalog.fromJson(Map<String, dynamic> json) {
+  factory SpeedCameraCatalog.fromJson(
+    Map<String, dynamic> json, {
+    bool mobile = false,
+  }) {
     if (json['schemaVersion'] != 1 ||
-        json['source'] != 'NPA-7320' ||
+        json['source'] != (mobile ? 'POLICE-MOBILE' : 'NPA-7320') ||
         json['points'] is! List ||
         json['recordCount'] != (json['points'] as List).length) {
       throw const FormatException('測速資料版本或內容格式錯誤');
@@ -82,6 +89,7 @@ class SpeedCameraCatalog {
           if (entry is! Map) throw const FormatException('測速點格式錯誤');
           final point = SpeedCameraPoint.fromJson(
             Map<String, dynamic>.from(entry),
+            idPrefix: mobile ? 'mobile:' : 'npa7320:',
           );
           if (!ids.add(point.id)) throw const FormatException('測速點識別碼重複');
           return point;
