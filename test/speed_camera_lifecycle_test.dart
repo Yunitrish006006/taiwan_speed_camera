@@ -282,6 +282,7 @@ void main() {
               (call) =>
                   call.method == 'update' &&
                   call.arguments['speed'] != null &&
+                  call.arguments['sampleTimeMs'] is int &&
                   call.arguments['sizeSp'] == 352 &&
                   call.arguments['transparency'] == 50 &&
                   call.arguments['ink'] == 0xffffd54f &&
