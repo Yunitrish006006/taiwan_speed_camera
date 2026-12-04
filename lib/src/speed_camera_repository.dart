@@ -8,10 +8,16 @@ import 'speed_camera_data.dart';
 /// Stores the latest validated dataset for offline use; no location history.
 /// A SQLite spatial index is planned once road-matching is implemented.
 class SpeedCameraRepository {
-  SpeedCameraRepository({required this.baseUrl, http.Client? client})
-    : _client = client ?? http.Client();
+  SpeedCameraRepository({
+    required this.baseUrl,
+    http.Client? client,
+    this.mobile = false,
+  }) : _client = client ?? http.Client();
 
-  static const String _cacheKey = 'speed_camera_npa7320_snapshot_v1';
+  String get _cacheKey => mobile
+      ? 'speed_camera_mobile_snapshot_v1'
+      : 'speed_camera_npa7320_snapshot_v1';
+  final bool mobile;
   final String baseUrl;
   final http.Client _client;
   Future<SpeedCameraCatalog>? _refreshInFlight;
@@ -28,7 +34,7 @@ class SpeedCameraRepository {
     try {
       final data = jsonDecode(raw);
       if (data is! Map<String, dynamic>) return null;
-      return SpeedCameraCatalog.fromJson(data);
+      return SpeedCameraCatalog.fromJson(data, mobile: mobile);
     } on FormatException {
       return null;
     } catch (_) {
@@ -44,7 +50,13 @@ class SpeedCameraRepository {
 
   Future<SpeedCameraCatalog> _refresh() async {
     final manifest = await _client
-        .get(_uri('/api/speed-cameras/manifest'))
+        .get(
+          _uri(
+            mobile
+                ? '/api/speed-cameras/mobile/manifest'
+                : '/api/speed-cameras/manifest',
+          ),
+        )
         .timeout(const Duration(seconds: 15));
     if (manifest.statusCode != 200) {
       throw StateError('測速資料服務暫時無法取得（HTTP ${manifest.statusCode}）');
@@ -67,7 +79,9 @@ class SpeedCameraRepository {
     }
 
     final uri = _uri(
-      '/api/speed-cameras/snapshot',
+      mobile
+          ? '/api/speed-cameras/mobile/snapshot'
+          : '/api/speed-cameras/snapshot',
     ).replace(queryParameters: {'version': expectedVersion});
     final request = http.Request('GET', uri)..followRedirects = false;
     final response = await _client
@@ -94,7 +108,7 @@ class SpeedCameraRepository {
     if (data is! Map<String, dynamic>) {
       throw const FormatException('測速資料回應格式錯誤');
     }
-    final catalog = SpeedCameraCatalog.fromJson(data);
+    final catalog = SpeedCameraCatalog.fromJson(data, mobile: mobile);
     if (catalog.version != expectedVersion ||
         catalog.points.length != metadata['recordCount']) {
       throw const FormatException('測速資料版本或筆數不一致');

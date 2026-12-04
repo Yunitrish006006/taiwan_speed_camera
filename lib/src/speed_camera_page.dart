@@ -22,6 +22,7 @@ class SpeedCameraPage extends StatefulWidget {
     this.roadMatcher,
     this.androidOverlayAvailable = false,
     this.repository,
+    this.mobileRepository,
   });
   final String apiBaseUrl;
   final bool backgroundLocationAvailable;
@@ -31,6 +32,9 @@ class SpeedCameraPage extends StatefulWidget {
   /// When supplied, the page owns and disposes this repository.
   final SpeedCameraRepository? repository;
 
+  /// When supplied, the page owns and disposes this repository.
+  final SpeedCameraRepository? mobileRepository;
+
   @override
   State<SpeedCameraPage> createState() => _SpeedCameraPageState();
 }
@@ -38,11 +42,18 @@ class SpeedCameraPage extends StatefulWidget {
 class _SpeedCameraPageState extends State<SpeedCameraPage>
     with WidgetsBindingObserver {
   late final SpeedCameraRepository _repository;
+  late final SpeedCameraRepository _mobileRepository;
   final FlutterTts _tts = FlutterTts();
   SpeedCameraAlerts _alerts = SpeedCameraAlerts();
   StreamSubscription<Position>? _positionSubscription;
   StreamSubscription<ServiceStatus>? _serviceSubscription;
   SpeedCameraCatalog? _catalog;
+  SpeedCameraCatalog? _mobileCatalog;
+  static const _mobileEnabledKey = 'speed_camera_mobile_enabled_v1';
+  bool _mobileEnabled = false;
+  bool _mobileLoading = false;
+  bool _mobileReady = false;
+  String? _mobileMessage;
   Position? _position;
   final _motion = SpeedCameraMotion();
   Timer? _fixTimeout;
@@ -185,6 +196,32 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
                         const SizedBox(height: 8),
                         Text(updateStatus!),
                       ],
+                      const SizedBox(height: 20),
+                      SwitchListTile(
+                        key: const ValueKey('mobileCameraToggle'),
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('下載並啟用移動式測速公告點'),
+                        subtitle: Text(
+                          _mobileLoading
+                              ? '正在下載…'
+                              : '目前涵蓋彰化縣和美、芳苑分局；公告地點不代表當下正在執法。'
+                                    '${_mobileCatalog == null ? '' : '\n已下載 ${_mobileCatalog!.points.length} 筆，資料更新：${_formatCatalogDate(_mobileCatalog!.generatedAt)}'}',
+                        ),
+                        value: _mobileEnabled,
+                        onChanged: !_mobileReady || _mobileLoading
+                            ? null
+                            : (value) => _setMobileEnabled(value),
+                      ),
+                      if (_mobileMessage != null) Text(_mobileMessage!),
+                      if (_mobileEnabled)
+                        TextButton.icon(
+                          key: const ValueKey('refreshMobileCameraData'),
+                          onPressed: _mobileLoading
+                              ? null
+                              : () => _setMobileEnabled(true),
+                          icon: const Icon(Icons.sync),
+                          label: const Text('更新移動式測速資料'),
+                        ),
                       if (hasOverlaySettings) ...[
                         const SizedBox(height: 24),
                         const Divider(),
@@ -367,6 +404,10 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
     WidgetsBinding.instance.addObserver(this);
     _repository =
         widget.repository ?? SpeedCameraRepository(baseUrl: widget.apiBaseUrl);
+    _mobileRepository =
+        widget.mobileRepository ??
+        SpeedCameraRepository(baseUrl: widget.apiBaseUrl, mobile: true);
+    unawaited(_loadMobilePreference());
     unawaited(_loadCatalog());
     if (widget.androidOverlayAvailable &&
         !kIsWeb &&
@@ -413,6 +454,89 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
             : '連線失敗，繼續使用已下載的離線資料。';
       });
       _catalogRevision.value++;
+    }
+  }
+
+  Future<void> _loadMobilePreference() async {
+    final preferences = await SharedPreferences.getInstance();
+    final enabled = preferences.getBool(_mobileEnabledKey) ?? false;
+    final cached = await _mobileRepository.readCached();
+    if (!mounted) return;
+    setState(() {
+      _mobileReady = true;
+      _mobileEnabled = enabled && cached != null;
+      _mobileCatalog = cached;
+      if (enabled && cached == null) _mobileMessage = '尚無可用資料，請重新下載。';
+    });
+    _catalogRevision.value++;
+  }
+
+  Future<void> _setMobileEnabled(bool enabled) async {
+    if (_mobileLoading) return;
+    if (!enabled) {
+      final preferences = await SharedPreferences.getInstance();
+      if (!await preferences.setBool(_mobileEnabledKey, false)) {
+        if (mounted) {
+          setState(() => _mobileMessage = '無法儲存設定，請再試一次。');
+          _catalogRevision.value++;
+        }
+        return;
+      }
+      if (!mounted) return;
+      setState(() {
+        _mobileEnabled = false;
+        if (_nearest?.point.isMobile == true) _nearest = null;
+        _mobileMessage = '已停用，下載資料保留於裝置。';
+      });
+      _catalogRevision.value++;
+      unawaited(_updateOverlay());
+      return;
+    }
+    if (!_mobileEnabled && _mobileCatalog != null) {
+      final preferences = await SharedPreferences.getInstance();
+      if (!await preferences.setBool(_mobileEnabledKey, true)) {
+        if (mounted) {
+          setState(() => _mobileMessage = '無法儲存設定，請再試一次。');
+          _catalogRevision.value++;
+        }
+        return;
+      }
+      if (!mounted) return;
+      setState(() {
+        _mobileEnabled = true;
+        _mobileMessage = '已啟用先前下載的資料。';
+      });
+      _catalogRevision.value++;
+      return;
+    }
+    setState(() {
+      _mobileLoading = true;
+      _mobileMessage = null;
+    });
+    _catalogRevision.value++;
+    try {
+      final catalog = await _mobileRepository.refresh();
+      final preferences = await SharedPreferences.getInstance();
+      if (!await preferences.setBool(_mobileEnabledKey, true))
+        throw StateError('Unable to save setting');
+      if (!mounted) return;
+      setState(() {
+        _mobileCatalog = catalog;
+        _mobileEnabled = true;
+        _mobileMessage = '移動式測速資料已更新。';
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(
+        () => _mobileMessage = _mobileEnabled
+            ? '下載失敗，繼續使用已下載的資料。'
+            : '下載失敗，尚未啟用移動式測速資料。',
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _mobileLoading = false);
+        _catalogRevision.value++;
+      }
     }
   }
 
@@ -546,7 +670,11 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
             position.headingAccuracy >= 0 &&
             position.headingAccuracy <= 45
         ? SpeedCameraDetector.findAhead(
-            catalog.points,
+            [
+              ...catalog.points,
+              if (_mobileEnabled && _mobileCatalog != null)
+                ..._mobileCatalog!.points,
+            ],
             latitude: position.latitude,
             longitude: position.longitude,
             accuracyMeters: position.accuracy,
@@ -584,7 +712,7 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
           hasRoadEvidence ? closest : null,
           position.timestamp,
         )) {
-      unawaited(_speak(session));
+      unawaited(_speak(session, mobile: closest?.point.isMobile == true));
     }
   }
 
@@ -609,7 +737,7 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
     return false;
   }
 
-  Future<void> _speak(int session) async {
+  Future<void> _speak(int session, {bool mobile = false}) async {
     setState(() {
       _speaking = true;
       _voiceMessage = null;
@@ -621,7 +749,10 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
       }
       await _tts.setSpeechRate(0.47);
       if (!mounted || session != _session) return;
-      final result = await _tts.speak('附近有公告測速執法地點，請留意道路速限。', focus: true);
+      final result = await _tts.speak(
+        mobile ? '前方為移動式測速公告地點，請留意道路速限。' : '附近有公告測速執法地點，請留意道路速限。',
+        focus: true,
+      );
       if (result != 1) throw StateError('speech failed');
     } catch (_) {
       if (mounted && session == _session) {
@@ -680,6 +811,7 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
     WidgetsBinding.instance.removeObserver(this);
     unawaited(_releaseTracking());
     _repository.dispose();
+    _mobileRepository.dispose();
     _catalogRevision.dispose();
     super.dispose();
   }
@@ -811,9 +943,11 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text(
-                      '附近測速執法點（尚未完成道路匹配）',
-                      style: TextStyle(
+                    Text(
+                      nearest.point.isMobile
+                          ? '移動式測速公告地點（不一定正在執法）'
+                          : '附近測速執法點（尚未完成道路匹配）',
+                      style: const TextStyle(
                         color: accent,
                         fontWeight: FontWeight.bold,
                       ),
