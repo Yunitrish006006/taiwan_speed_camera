@@ -12,12 +12,17 @@ class SpeedCameraRepository {
     required this.baseUrl,
     http.Client? client,
     this.mobile = false,
-  }) : _client = client ?? http.Client();
+    this.osm = false,
+  }) : assert(!(mobile && osm)),
+       _client = client ?? http.Client();
 
-  String get _cacheKey => mobile
+  String get _cacheKey => osm
+      ? 'speed_camera_osm_snapshot_v1'
+      : mobile
       ? 'speed_camera_mobile_snapshot_v1'
       : 'speed_camera_npa7320_snapshot_v1';
   final bool mobile;
+  final bool osm;
   final String baseUrl;
   final http.Client _client;
   Future<SpeedCameraCatalog>? _refreshInFlight;
@@ -34,7 +39,7 @@ class SpeedCameraRepository {
     try {
       final data = jsonDecode(raw);
       if (data is! Map<String, dynamic>) return null;
-      return SpeedCameraCatalog.fromJson(data, mobile: mobile);
+      return SpeedCameraCatalog.fromJson(data, mobile: mobile, osm: osm);
     } on FormatException {
       return null;
     } catch (_) {
@@ -51,9 +56,11 @@ class SpeedCameraRepository {
   Future<SpeedCameraCatalog> _refresh() async {
     final manifest = await _client
         .get(
-          _uri(
-            '/api/speed-cameras/manifest',
-          ).replace(queryParameters: mobile ? {'dataset': 'mobile'} : null),
+          _uri('/api/speed-cameras/manifest').replace(
+            queryParameters: osm
+                ? {'dataset': 'osm'}
+                : (mobile ? {'dataset': 'mobile'} : null),
+          ),
         )
         .timeout(const Duration(seconds: 15));
     if (manifest.statusCode != 200) {
@@ -72,7 +79,9 @@ class SpeedCameraRepository {
     }
     final expectedVersion = metadata['version'] as String;
     final cached = await readCached();
-    if (cached != null && cached.version == expectedVersion) {
+    if (cached != null &&
+        cached.version == expectedVersion &&
+        (!osm || cached.dataAsOf == metadata['dataAsOf'])) {
       return cached;
     }
 
@@ -80,6 +89,7 @@ class SpeedCameraRepository {
       queryParameters: {
         'version': expectedVersion,
         if (mobile) 'dataset': 'mobile',
+        if (osm) 'dataset': 'osm',
       },
     );
     final request = http.Request('GET', uri)..followRedirects = false;
@@ -107,7 +117,7 @@ class SpeedCameraRepository {
     if (data is! Map<String, dynamic>) {
       throw const FormatException('測速資料回應格式錯誤');
     }
-    final catalog = SpeedCameraCatalog.fromJson(data, mobile: mobile);
+    final catalog = SpeedCameraCatalog.fromJson(data, mobile: mobile, osm: osm);
     if (catalog.version != expectedVersion ||
         catalog.points.length != metadata['recordCount']) {
       throw const FormatException('測速資料版本或筆數不一致');

@@ -23,6 +23,7 @@ class SpeedCameraPage extends StatefulWidget {
     this.androidOverlayAvailable = false,
     this.repository,
     this.mobileRepository,
+    this.osmRepository,
   });
   final String apiBaseUrl;
   final bool backgroundLocationAvailable;
@@ -34,6 +35,7 @@ class SpeedCameraPage extends StatefulWidget {
 
   /// When supplied, the page owns and disposes this repository.
   final SpeedCameraRepository? mobileRepository;
+  final SpeedCameraRepository? osmRepository;
 
   @override
   State<SpeedCameraPage> createState() => _SpeedCameraPageState();
@@ -43,12 +45,25 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
     with WidgetsBindingObserver {
   late final SpeedCameraRepository _repository;
   late final SpeedCameraRepository _mobileRepository;
+  late final SpeedCameraRepository _osmRepository;
   final FlutterTts _tts = FlutterTts();
   SpeedCameraAlerts _alerts = SpeedCameraAlerts();
   StreamSubscription<Position>? _positionSubscription;
   StreamSubscription<ServiceStatus>? _serviceSubscription;
   SpeedCameraCatalog? _catalog;
   SpeedCameraCatalog? _mobileCatalog;
+  SpeedCameraCatalog? _osmCatalog;
+  static const _osmEnabledKey = 'speed_camera_osm_enabled_v1';
+  static const _officialEnabledKey = 'speed_camera_official_enabled_v1';
+  bool _osmEnabled = false;
+  bool _osmLoading = false;
+  bool _osmReady = false;
+  bool _officialEnabled = true;
+  String? _osmMessage;
+  bool get _hasEnabledCatalog =>
+      (_officialEnabled && _catalog != null) ||
+      (_mobileEnabled && _mobileCatalog != null) ||
+      (_osmEnabled && _osmCatalog != null);
   static const _mobileEnabledKey = 'speed_camera_mobile_enabled_v1';
   bool _mobileEnabled = false;
   bool _mobileLoading = false;
@@ -120,6 +135,7 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
     final preferences = await SharedPreferences.getInstance();
     if (!mounted) return;
     setState(() {
+      _officialEnabled = preferences.getBool(_officialEnabledKey) ?? true;
       _voiceEnabled = preferences.getBool(_voiceEnabledKey) ?? true;
       _continueInBackground =
           preferences.getBool(_backgroundEnabledKey) ?? false;
@@ -145,6 +161,14 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
     if (!mounted) return;
     setState(() {
       _drivingSettingsMessage = null;
+      if (key == _officialEnabledKey) {
+        _officialEnabled = value;
+        if (!value) {
+          _alerts.invalidate();
+          _pendingSpeech = null;
+          _nearest = null;
+        }
+      }
       if (key == _voiceEnabledKey) _voiceEnabled = value;
       if (key == _backgroundEnabledKey) _continueInBackground = value;
       if (key == _overlayEnabledKey) _overlayEnabled = value;
@@ -207,6 +231,18 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
                         '測速資料',
                         style: Theme.of(context).textTheme.titleMedium,
                       ),
+                      SwitchListTile(
+                        key: const ValueKey('officialCameraToggle'),
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('啟用警政署固定測速資料'),
+                        value: _officialEnabled,
+                        onChanged: !_drivingPreferencesReady || _tracking
+                            ? null
+                            : (value) => _saveDrivingOption(
+                                _officialEnabledKey,
+                                value,
+                              ),
+                      ),
                       const SizedBox(height: 8),
                       Text(
                         _catalog == null
@@ -268,6 +304,35 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
                           icon: const Icon(Icons.sync),
                           label: const Text('更新移動式測速資料'),
                         ),
+                      const SizedBox(height: 20),
+                      SwitchListTile(
+                        key: const ValueKey('osmCameraToggle'),
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('下載並啟用 OSM 社群測速資料'),
+                        subtitle: Text(
+                          _osmLoading
+                              ? '正在下載…'
+                              : '社群資料可能不完整或過期，部分方向及速限未提供；提醒依 GPS 估算。'
+                                    '${_osmCatalog == null ? '' : '\n已下載 ${_osmCatalog!.points.length} 筆，地圖資料日期：${_formatCatalogDate(_osmCatalog!.dataAsOf ?? _osmCatalog!.generatedAt)}'}',
+                        ),
+                        value: _osmEnabled,
+                        onChanged: !_osmReady || _osmLoading || _tracking
+                            ? null
+                            : _setOsmEnabled,
+                      ),
+                      if (_osmMessage != null) Text(_osmMessage!),
+                      if (_osmEnabled)
+                        TextButton.icon(
+                          key: const ValueKey('refreshOsmCameraData'),
+                          onPressed: _osmLoading || _tracking
+                              ? null
+                              : () => _setOsmEnabled(true),
+                          icon: const Icon(Icons.sync),
+                          label: const Text('更新 OSM 測速資料'),
+                        ),
+                      const SelectableText(
+                        '測速資料：© OpenStreetMap 貢獻者\nhttps://www.openstreetmap.org/copyright\nODbL 1.0：https://opendatacommons.org/licenses/odbl/1-0/',
+                      ),
                       const SizedBox(height: 24),
                       const Divider(),
                       Text(
@@ -513,6 +578,10 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
     _mobileRepository =
         widget.mobileRepository ??
         SpeedCameraRepository(baseUrl: widget.apiBaseUrl, mobile: true);
+    _osmRepository =
+        widget.osmRepository ??
+        SpeedCameraRepository(baseUrl: widget.apiBaseUrl, osm: true);
+    unawaited(_loadOsmPreference());
     unawaited(_loadMobilePreference());
     unawaited(_loadDrivingPreferences());
     unawaited(_loadCatalog());
@@ -648,6 +717,90 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
     }
   }
 
+  Future<void> _loadOsmPreference() async {
+    final preferences = await SharedPreferences.getInstance();
+    final enabled = preferences.getBool(_osmEnabledKey) ?? false;
+    final cached = await _osmRepository.readCached();
+    if (!mounted) return;
+    setState(() {
+      _osmReady = true;
+      _osmEnabled = enabled && cached != null;
+      _osmCatalog = cached;
+      if (enabled && cached == null) _osmMessage = '尚無可用資料，請重新下載。';
+    });
+    _catalogRevision.value++;
+  }
+
+  Future<void> _setOsmEnabled(bool enabled) async {
+    if (_osmLoading) return;
+    if (!enabled) {
+      final preferences = await SharedPreferences.getInstance();
+      if (!await preferences.setBool(_osmEnabledKey, false)) {
+        if (mounted) {
+          setState(() => _osmMessage = '無法儲存設定，請再試一次。');
+          _catalogRevision.value++;
+        }
+        return;
+      }
+      if (!mounted) return;
+      setState(() {
+        _osmEnabled = false;
+        if (_nearest?.point.isOsm == true) _nearest = null;
+        _osmMessage = '已停用，下載資料保留於裝置。';
+      });
+      _catalogRevision.value++;
+      unawaited(_updateOverlay());
+      return;
+    }
+    if (!_osmEnabled && _osmCatalog != null) {
+      final preferences = await SharedPreferences.getInstance();
+      if (!await preferences.setBool(_osmEnabledKey, true)) {
+        if (mounted) {
+          setState(() => _osmMessage = '無法儲存設定，請再試一次。');
+          _catalogRevision.value++;
+        }
+        return;
+      }
+      if (!mounted) return;
+      setState(() {
+        _osmEnabled = true;
+        _osmMessage = '已啟用先前下載的資料。';
+      });
+      _catalogRevision.value++;
+      return;
+    }
+    setState(() {
+      _osmLoading = true;
+      _osmMessage = null;
+    });
+    _catalogRevision.value++;
+    try {
+      final catalog = await _osmRepository.refresh();
+      final preferences = await SharedPreferences.getInstance();
+      if (!await preferences.setBool(_osmEnabledKey, true)) {
+        throw StateError('Unable to save setting');
+      }
+      if (!mounted) return;
+      setState(() {
+        _osmCatalog = catalog;
+        _osmEnabled = true;
+        _osmMessage = 'OSM 社群測速資料已更新。';
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(
+        () => _osmMessage = _osmEnabled
+            ? '下載失敗，繼續使用已下載的資料。'
+            : '下載失敗，尚未啟用 OSM 社群測速資料。',
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _osmLoading = false);
+        _catalogRevision.value++;
+      }
+    }
+  }
+
   LocationSettings _locationSettings() {
     const accuracy = LocationAccuracy.bestForNavigation;
     const distanceFilter = 0;
@@ -685,7 +838,7 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
         _stopping ||
         !_drivingPreferencesReady ||
         !_isVisible ||
-        _catalog == null) {
+        !_hasEnabledCatalog) {
       return;
     }
     final session = ++_session;
@@ -753,7 +906,7 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
 
   void _handlePosition(Position position, int session) {
     final catalog = _catalog;
-    if (!mounted || session != _session || catalog == null || !_tracking) {
+    if (!mounted || session != _session || !_tracking) {
       return;
     }
     final age = DateTime.now().difference(position.timestamp);
@@ -787,17 +940,20 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
         position.accuracy >= 0 &&
         position.accuracy <= 50;
     final candidates = reliableMotion
-        ? SpeedCameraDetector.findAhead(
-            [
-              ...catalog.points,
-              if (_mobileEnabled && _mobileCatalog != null)
-                ..._mobileCatalog!.points,
-            ],
-            latitude: position.latitude,
-            longitude: position.longitude,
-            accuracyMeters: position.accuracy,
-            headingDegrees: position.heading,
-            radiusMeters: 1000,
+        ? suppressDuplicateOsm(
+            SpeedCameraDetector.findAhead(
+              [
+                if (_officialEnabled && catalog != null) ...catalog.points,
+                if (_mobileEnabled && _mobileCatalog != null)
+                  ..._mobileCatalog!.points,
+                if (_osmEnabled && _osmCatalog != null) ..._osmCatalog!.points,
+              ],
+              latitude: position.latitude,
+              longitude: position.longitude,
+              accuracyMeters: position.accuracy,
+              headingDegrees: position.heading,
+              radiusMeters: 1000,
+            ),
           )
         : const <SpeedCameraCandidate>[];
     final matcher = widget.roadMatcher;
@@ -958,6 +1114,7 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
     unawaited(_releaseTracking());
     _repository.dispose();
     _mobileRepository.dispose();
+    _osmRepository.dispose();
     _catalogRevision.dispose();
     super.dispose();
   }
@@ -1092,6 +1249,8 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
                     Text(
                       nearest.point.isMobile
                           ? '移動式測速公告地點（不一定正在執法）'
+                          : nearest.point.isOsm
+                          ? 'OSM 社群測速點（尚未完成道路匹配）'
                           : '附近測速執法點（尚未完成道路匹配）',
                       style: const TextStyle(
                         color: accent,
@@ -1149,7 +1308,7 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
                         _stopping ||
                         !_drivingPreferencesReady ||
                         (_speaking && !_tracking) ||
-                        (!_tracking && (_loading || catalog == null))
+                        (!_tracking && !_hasEnabledCatalog)
                     ? null
                     : _tracking
                     ? _stopTracking
