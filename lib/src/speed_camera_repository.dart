@@ -52,10 +52,8 @@ class SpeedCameraRepository {
     final manifest = await _client
         .get(
           _uri(
-            mobile
-                ? '/api/speed-cameras/mobile/manifest'
-                : '/api/speed-cameras/manifest',
-          ),
+            '/api/speed-cameras/manifest',
+          ).replace(queryParameters: mobile ? {'dataset': 'mobile'} : null),
         )
         .timeout(const Duration(seconds: 15));
     if (manifest.statusCode != 200) {
@@ -78,11 +76,12 @@ class SpeedCameraRepository {
       return cached;
     }
 
-    final uri = _uri(
-      mobile
-          ? '/api/speed-cameras/mobile/snapshot'
-          : '/api/speed-cameras/snapshot',
-    ).replace(queryParameters: {'version': expectedVersion});
+    final uri = _uri('/api/speed-cameras/snapshot').replace(
+      queryParameters: {
+        'version': expectedVersion,
+        if (mobile) 'dataset': 'mobile',
+      },
+    );
     final request = http.Request('GET', uri)..followRedirects = false;
     final response = await _client
         .send(request)
