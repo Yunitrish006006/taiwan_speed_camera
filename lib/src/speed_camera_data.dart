@@ -8,6 +8,8 @@ class SpeedCameraPoint {
     required this.address,
     required this.directionRaw,
     required this.speedLimitKmh,
+    this.locationPrecision,
+    this.coordinateSource,
   });
 
   final String id;
@@ -16,6 +18,9 @@ class SpeedCameraPoint {
   final String address;
   final String directionRaw;
   final int? speedLimitKmh;
+  final String? locationPrecision;
+  final String? coordinateSource;
+  bool get isApproximate => locationPrecision == 'approximate';
   bool get isMobile => id.startsWith('mobile:');
   bool get isOsm => id.startsWith('osm:');
 
@@ -55,6 +60,12 @@ class SpeedCameraPoint {
           ? map['directionRaw'] as String
           : '',
       speedLimitKmh: rawLimit as int?,
+      locationPrecision: map['locationPrecision'] is String
+          ? map['locationPrecision'] as String
+          : null,
+      coordinateSource: map['coordinateSource'] is String
+          ? map['coordinateSource'] as String
+          : null,
     );
   }
 }

@@ -13,6 +13,28 @@ SpeedCameraPoint point(String id, double longitude, String direction) =>
     );
 
 void main() {
+  test('approximate mobile reference announces its precision', () {
+    final parsed = SpeedCameraPoint.fromJson({
+      'id': 'mobile:taichung-city:test',
+      'latitude': 24.1,
+      'longitude': 120.6,
+      'address': '參考位置',
+      'directionRaw': '往東',
+      'speedLimitKmh': 50,
+      'locationPrecision': 'approximate',
+      'coordinateSource': 'osm_intersection_reference',
+    }, idPrefix: 'mobile:');
+    expect(parsed.isApproximate, isTrue);
+    expect(
+      SpeedCameraVoiceEvent(
+        point: parsed,
+        introduction: true,
+        distanceMeters: 800,
+      ).speech,
+      '移動測速照相，參考位置，限速50，800公尺',
+    );
+  });
+
   test('unknown mobile direction does not block a later eligible warning', () {
     final unknown = SpeedCameraCandidate(
       point('mobile:unknown', 121.535, ''),

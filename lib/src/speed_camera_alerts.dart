@@ -33,7 +33,8 @@ class SpeedCameraVoiceEvent {
     final limit = point.speedLimitKmh == null
         ? '限速未提供'
         : '限速${point.speedLimitKmh}';
-    return '$kind，$limit，$distance';
+    final precision = point.isApproximate ? '參考位置，' : '';
+    return '$kind，$precision$limit，$distance';
   }
 }
 

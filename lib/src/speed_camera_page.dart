@@ -285,7 +285,7 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
                         subtitle: Text(
                           _mobileLoading
                               ? '正在下載…'
-                              : '公告地點不代表當下正在執法。'
+                              : '公告地點不代表當下正在執法；部分座標為門牌或路口參考位置。'
                                     '${_mobileCatalog?.coverage == null ? '' : '\n資料範圍：${_mobileCatalog!.coverage}'}'
                                     '${_mobileCatalog == null ? '' : '\n已下載 ${_mobileCatalog!.points.length} 筆，資料更新：${_formatCatalogDate(_mobileCatalog!.generatedAt)}'}',
                         ),
@@ -1248,7 +1248,9 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
                   children: [
                     Text(
                       nearest.point.isMobile
-                          ? '移動式測速公告地點（不一定正在執法）'
+                          ? (nearest.point.isApproximate
+                                ? '移動式測速公告參考位置（非設備確切位置）'
+                                : '移動式測速公告地點（不一定正在執法）')
                           : nearest.point.isOsm
                           ? 'OSM 社群測速點（尚未完成道路匹配）'
                           : '附近測速執法點（尚未完成道路匹配）',
