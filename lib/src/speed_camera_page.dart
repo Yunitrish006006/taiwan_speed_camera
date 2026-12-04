@@ -204,7 +204,8 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
                         subtitle: Text(
                           _mobileLoading
                               ? '正在下載…'
-                              : '目前涵蓋彰化縣和美、芳苑分局；公告地點不代表當下正在執法。'
+                              : '公告地點不代表當下正在執法。'
+                                    '${_mobileCatalog?.coverage == null ? '' : '\n資料範圍：${_mobileCatalog!.coverage}'}'
                                     '${_mobileCatalog == null ? '' : '\n已下載 ${_mobileCatalog!.points.length} 筆，資料更新：${_formatCatalogDate(_mobileCatalog!.generatedAt)}'}',
                         ),
                         value: _mobileEnabled,
@@ -695,11 +696,13 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
       final cameraRoad = matcher?.cameraRoadId(candidate.point.id);
       return roadId == null || cameraRoad == null || roadId == cameraRoad;
     }).firstOrNull;
-    final hasRoadEvidence =
-        matcher == null ||
-        (roadId != null &&
-            closest != null &&
-            matcher.cameraRoadId(closest.point.id) == roadId);
+    final voiceCandidate = selectVoiceCandidate(
+      candidates,
+      allows: (candidate) =>
+          matcher == null ||
+          (roadId != null &&
+              matcher.cameraRoadId(candidate.point.id) == roadId),
+    );
     setState(() {
       _position = position;
       _measuredSpeed = motionSpeed;
@@ -709,11 +712,10 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
     if (_nativeMobile &&
         _voiceEnabled &&
         !_speaking &&
-        _alerts.shouldSpeak(
-          hasRoadEvidence ? closest : null,
-          position.timestamp,
-        )) {
-      unawaited(_speak(session, mobile: closest?.point.isMobile == true));
+        _alerts.shouldSpeak(voiceCandidate, position.timestamp)) {
+      unawaited(
+        _speak(session, mobile: voiceCandidate?.point.isMobile == true),
+      );
     }
   }
 

@@ -13,6 +13,22 @@ SpeedCameraPoint point(String id, double longitude, String direction) =>
     );
 
 void main() {
+  test('unknown mobile direction does not block a later eligible warning', () {
+    final unknown = SpeedCameraCandidate(
+      point('mobile:unknown', 121.535, ''),
+      80,
+    );
+    final known = SpeedCameraCandidate(
+      point('npa7320:fixed', 121.536, '往東'),
+      150,
+      directionSupported: true,
+    );
+    expect(selectVoiceCandidate([unknown, known]), same(known));
+    expect(
+      selectVoiceCandidate([unknown, known], allows: (_) => false),
+      isNull,
+    );
+  });
   test('filters opposing compass labels, preserves unknown candidates', () {
     final result = SpeedCameraDetector.findAhead(
       [

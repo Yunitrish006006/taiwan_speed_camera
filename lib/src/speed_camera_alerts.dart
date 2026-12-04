@@ -1,5 +1,16 @@
 import 'speed_camera_data.dart';
 
+/// Unknown directions remain visible but must not hide a later valid alert.
+SpeedCameraCandidate? selectVoiceCandidate(
+  Iterable<SpeedCameraCandidate> candidates, {
+  bool Function(SpeedCameraCandidate)? allows,
+}) => candidates
+    .where(
+      (candidate) =>
+          candidate.directionSupported && (allows == null || allows(candidate)),
+    )
+    .firstOrNull;
+
 /// Requires repeated approach samples and suppresses nearby duplicate records.
 /// GPS samples and alert history live only in memory for the current trip.
 class SpeedCameraAlerts {

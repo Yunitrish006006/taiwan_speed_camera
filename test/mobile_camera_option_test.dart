@@ -59,6 +59,7 @@ void main() {
       mobile.download.complete(
         SpeedCameraCatalog(
           version: 'v1',
+          coverage: '彰化縣和美、芳苑及新竹市',
           generatedAt: '2026-12-01T00:00:00Z',
           points: const [
             SpeedCameraPoint(
