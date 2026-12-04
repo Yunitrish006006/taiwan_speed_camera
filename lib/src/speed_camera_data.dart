@@ -152,13 +152,15 @@ List<SpeedCameraCandidate> suppressDuplicateOsm(
           if (official.isOsm) return false;
           if (point.speedLimitKmh != null &&
               official.speedLimitKmh != null &&
-              point.speedLimitKmh != official.speedLimitKmh)
+              point.speedLimitKmh != official.speedLimitKmh) {
             return false;
+          }
           if (point.directionRaw.isNotEmpty &&
               official.directionRaw.isNotEmpty &&
               point.directionRaw != official.directionRaw &&
-              official.directionRaw != '雙向')
+              official.directionRaw != '雙向') {
             return false;
+          }
           return SpeedCameraDetector.distanceMeters(
                 point.latitude,
                 point.longitude,
