@@ -259,7 +259,7 @@ void main() {
           ttsCalls
               .where((call) => call.method == 'speak')
               .map((call) => call.arguments),
-          ['固定測速照相，限速未提供，300公尺', '200公尺'],
+          ['固定測速照相，限速未提供，距離300公尺', '200公尺'],
         );
 
         tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);

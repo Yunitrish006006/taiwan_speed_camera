@@ -31,7 +31,7 @@ void main() {
         introduction: true,
         distanceMeters: 800,
       ).speech,
-      '移動測速照相，參考位置，限速50，800公尺',
+      '移動測速照相，參考位置，限速50，距離800公尺',
     );
   });
 
@@ -89,7 +89,7 @@ void main() {
       trackedDistance: alerts.trackedPoint == null ? null : meters,
     );
     expect(sample(850, 0), isNull);
-    expect(sample(795, 3)!.speech, '固定測速照相，限速60，800公尺');
+    expect(sample(795, 3)!.speech, '固定測速照相，限速60，距離800公尺');
     expect(sample(792, 5), isNull);
     expect(sample(490, 7)!.speech, '500公尺');
     expect(sample(285, 9)!.speech, '300公尺');
@@ -115,7 +115,7 @@ void main() {
             trackedDistance: alerts.trackedPoint == null ? null : meters,
           );
       expect(sample(900, 0), isNull);
-      expect(sample(750, 2)!.speech, '移動測速照相，限速60，800公尺');
+      expect(sample(750, 2)!.speech, '移動測速照相，限速60，距離800公尺');
       expect(sample(250, 4)!.speech, '300公尺');
       expect(sample(245, 6), isNull);
       sample(40, 8);
