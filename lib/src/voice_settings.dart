@@ -1,22 +1,53 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+
+enum VoicePlayback {
+  media('媒體音量'),
+  navigation('導航語音'),
+  notification('通知音量');
+
+  const VoicePlayback(this.label);
+  final String label;
+
+  static List<VoicePlayback> available(TargetPlatform platform) => [
+    media,
+    navigation,
+    if (platform == TargetPlatform.android) notification,
+  ];
+}
 
 class VoiceSettings {
   const VoiceSettings({
     this.distances = const {100, 200, 300, 500, 800},
     this.seconds = 0,
+    this.playback = VoicePlayback.media,
+    this.duck = true,
   });
 
   final Set<int> distances;
   final int seconds;
+  final VoicePlayback playback;
+  final bool duck;
   static const maxSeconds = 10;
   static final choices = List.generate(20, (i) => (i + 1) * 100);
 
   // Store the lead time and selection together, including an empty selection.
-  List<String> encode() => ['$seconds', ...distances.map((d) => '$d')];
+  List<String> encode() => [
+    '$seconds',
+    ...distances.map((d) => '$d'),
+    playback.name,
+    if (!duck) 'mix',
+  ];
 
   factory VoiceSettings.decode(List<String>? saved) {
     if (saved == null || saved.isEmpty) return const VoiceSettings();
     return VoiceSettings(
+      playback:
+          VoicePlayback.available(
+            defaultTargetPlatform,
+          ).where((mode) => saved.contains(mode.name)).firstOrNull ??
+          VoicePlayback.media,
+      duck: !saved.contains('mix'),
       seconds: (int.tryParse(saved.first) ?? 0).clamp(0, maxSeconds),
       distances: saved
           .skip(1)
@@ -41,6 +72,8 @@ Future<VoiceSettings?> editVoiceSettings(
   VoiceSettings initial,
 ) {
   var seconds = initial.seconds;
+  var playback = initial.playback;
+  var duck = initial.duck;
   final selected = {...initial.distances};
   return showDialog<VoiceSettings>(
     context: context,
@@ -81,6 +114,8 @@ Future<VoiceSettings?> editVoiceSettings(
                       ..clear()
                       ..addAll(const VoiceSettings().distances);
                     seconds = 0;
+                    playback = VoicePlayback.media;
+                    duck = true;
                   }),
                   child: const Text('恢復預設'),
                 ),
@@ -100,6 +135,34 @@ Future<VoiceSettings?> editVoiceSettings(
                   ),
               ],
             ),
+            const Divider(height: 32),
+            Text('音訊播放方式', style: Theme.of(context).textTheme.titleMedium),
+            RadioGroup<VoicePlayback>(
+              groupValue: playback,
+              onChanged: (value) => refresh(() => playback = value!),
+              child: Column(
+                children: [
+                  for (final mode in VoicePlayback.available(
+                    defaultTargetPlatform,
+                  ))
+                    RadioListTile<VoicePlayback>(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(mode.label),
+                      value: mode,
+                    ),
+                ],
+              ),
+            ),
+            if (playback == VoicePlayback.notification)
+              const Text('通知音量為零或開啟勿擾模式時，可能聽不到提醒。'),
+            SwitchListTile(
+              key: const ValueKey('voiceDuck'),
+              contentPadding: EdgeInsets.zero,
+              title: const Text('播報時降低背景音樂音量'),
+              subtitle: const Text('實際效果依系統及音樂 App 而定。'),
+              value: duck,
+              onChanged: (value) => refresh(() => duck = value),
+            ),
           ],
         ),
         actions: [
@@ -110,7 +173,12 @@ Future<VoiceSettings?> editVoiceSettings(
           FilledButton(
             onPressed: () => Navigator.pop(
               context,
-              VoiceSettings(distances: selected, seconds: seconds),
+              VoiceSettings(
+                distances: selected,
+                seconds: seconds,
+                playback: playback,
+                duck: duck,
+              ),
             ),
             child: const Text('儲存'),
           ),

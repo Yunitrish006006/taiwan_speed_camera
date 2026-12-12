@@ -361,9 +361,9 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
                       if (_nativeMobile)
                         ListTile(
                           contentPadding: EdgeInsets.zero,
-                          title: const Text('提醒距離與語音提前量'),
+                          title: const Text('提醒距離、提前量與播放方式'),
                           subtitle: Text(
-                            '${_voiceSettings.distances.length} 個距離 · 提前 ${_voiceSettings.seconds} 秒',
+                            '${_voiceSettings.distances.length} 個距離 · 提前 ${_voiceSettings.seconds} 秒 · ${_voiceSettings.playback.label}',
                           ),
                           trailing: const Icon(Icons.chevron_right),
                           enabled:
@@ -1075,6 +1075,9 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
     return false;
   }
 
+  static const _androidSpeech = MethodChannel('taiwan_speed_camera/speech');
+  bool _androidSpeechUsed = false;
+
   Future<void> _speak(
     int session, {
     List<String> speech = const ['固定測速照相，限速60', '800公尺'],
@@ -1084,16 +1087,43 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
       _voiceMessage = null;
     });
     try {
-      await _tts.awaitSpeakCompletion(true);
-      if (!await _useTraditionalChinese()) {
-        throw StateError('zh-TW voice unavailable');
+      final settings = _voiceSettings;
+      final routed =
+          defaultTargetPlatform == TargetPlatform.android &&
+          settings.playback != VoicePlayback.media;
+      if (!routed) {
+        await _tts.awaitSpeakCompletion(true);
+        if (!await _useTraditionalChinese()) {
+          throw StateError('zh-TW voice unavailable');
+        }
+        await _tts.setSpeechRate(0.47);
+        if (defaultTargetPlatform == TargetPlatform.iOS) {
+          final configured = await _tts.setIosAudioCategory(
+            IosTextToSpeechAudioCategory.playback,
+            [
+              settings.duck
+                  ? IosTextToSpeechAudioCategoryOptions.duckOthers
+                  : IosTextToSpeechAudioCategoryOptions.mixWithOthers,
+            ],
+            settings.playback == VoicePlayback.navigation
+                ? IosTextToSpeechAudioMode.voicePrompt
+                : IosTextToSpeechAudioMode.defaultMode,
+          );
+          if (configured == 0) throw StateError('audio session unavailable');
+        }
       }
-      await _tts.setSpeechRate(0.47);
       for (final part in speech) {
         if (!mounted || session != _session || (_tracking && !_voiceEnabled)) {
           return;
         }
-        final result = await _tts.speak(part, focus: true);
+        if (routed) _androidSpeechUsed = true;
+        final result = routed
+            ? await _androidSpeech.invokeMethod<int>('speak', {
+                'mode': settings.playback.name,
+                'duck': settings.duck,
+                'text': part,
+              })
+            : await _tts.speak(part, focus: settings.duck);
         if (result != 1) throw StateError('speech failed');
       }
     } catch (_) {
@@ -1153,6 +1183,8 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
       if (_overlayEnabled) _overlay.invokeMethod<void>('clear'),
       if (position != null) position.cancel().catchError((Object _) {}),
       if (service != null) service.cancel().catchError((Object _) {}),
+      if (_androidSpeechUsed)
+        _androidSpeech.invokeMethod<void>('stop').catchError((Object _) {}),
       if (_nativeMobile)
         _tts.stop().then<void>((_) {}).catchError((Object _) {}),
     ]);

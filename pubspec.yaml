@@ -21,3 +21,8 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  plugin:
+    platforms:
+      android:
+        package: tw.taiwanbrawl.camera
+        pluginClass: CameraSpeechPlugin

@@ -172,7 +172,7 @@ void main() {
           await tester.tap(find.byTooltip('測速設定'));
           await tester.pumpAndSettle();
           final voice = find.byKey(const ValueKey('voiceEnabledSetting'));
-          final options = find.text('提醒距離與語音提前量');
+          final options = find.text('提醒距離、提前量與播放方式');
           Future<void> scrollToOptions() => tester.scrollUntilVisible(
             options,
             120,
@@ -186,9 +186,19 @@ void main() {
           await tester.tap(find.text('2000'));
           await tester.tap(find.byKey(const ValueKey('voiceLead')));
           await tester.pumpAndSettle();
+          final notification = find.text('通知音量');
+          await tester.ensureVisible(notification);
+          await tester.pumpAndSettle();
+          await tester.tap(notification);
+          await tester.pumpAndSettle();
+          final duck = find.byKey(const ValueKey('voiceDuck'));
+          await tester.ensureVisible(duck);
+          await tester.pumpAndSettle();
+          await tester.tap(duck);
+          await tester.pumpAndSettle();
           await tester.tap(find.text('儲存'));
           await tester.pumpAndSettle();
-          expect(find.text('6 個距離 · 提前 5 秒'), findsOneWidget);
+          expect(find.text('6 個距離 · 提前 5 秒 · 通知音量'), findsOneWidget);
           await tester.scrollUntilVisible(
             voice,
             -120,
@@ -213,7 +223,7 @@ void main() {
           await tester.pumpAndSettle();
           await scrollToOptions();
           expect(tester.widget<SwitchListTile>(voice).value, isFalse);
-          expect(find.text('6 個距離 · 提前 5 秒'), findsOneWidget);
+          expect(find.text('6 個距離 · 提前 5 秒 · 通知音量'), findsOneWidget);
           final savedOverlay = find.byKey(
             const ValueKey('overlayEnabledSetting'),
           );
@@ -234,6 +244,7 @@ void main() {
           await tester.pumpAndSettle();
           await tester.tap(options);
           await tester.pumpAndSettle();
+          expect(tester.widget<SwitchListTile>(duck).value, isFalse);
           await tester.tap(find.text('恢復預設'));
           await tester.pumpAndSettle();
           await tester.tap(find.text('儲存'));
