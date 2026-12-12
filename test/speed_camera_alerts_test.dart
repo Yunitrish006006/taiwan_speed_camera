@@ -1,3 +1,4 @@
+import 'package:taiwan_speed_camera/src/voice_settings.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:taiwan_speed_camera/src/speed_camera_alerts.dart';
 import 'package:taiwan_speed_camera/taiwan_speed_camera.dart';
@@ -13,6 +14,53 @@ SpeedCameraPoint point(String id, double longitude, String direction) =>
     );
 
 void main() {
+  test(
+    'lead time advances selected thresholds without changing spoken meters',
+    () {
+      const settings = VoiceSettings(distances: {2000, 1400, 100}, seconds: 3);
+      final alerts = SpeedCameraAlerts(VoiceSettings.decode(settings.encode()));
+      expect(settings.radius(20), 2260);
+      final camera = point('test', 121.535, '往東');
+      var tick = 0;
+      SpeedCameraVoiceEvent? sample(double meters) => alerts.update(
+        SpeedCameraCandidate(camera, meters, directionSupported: true),
+        DateTime.utc(2026, 11, 19, 0, 0, tick++),
+        speedMps: 20,
+      );
+      expect(sample(2100), isNull);
+      expect(sample(2065), isNull);
+      expect(sample(2060)!.speechParts, ['固定測速照相，限速60', '2000公尺']);
+      expect(sample(2050), isNull);
+      expect(sample(1960), isNull);
+      expect(sample(1460)!.speechParts, ['1400公尺']);
+      expect(sample(860), isNull);
+      expect(sample(160)!.speechParts, ['100公尺']);
+    },
+  );
+
+  test('every 100 m can be enabled separately or muted', () {
+    for (var d = 100; d <= 2000; d += 100) {
+      for (final enabled in [true, false]) {
+        final settings = VoiceSettings(distances: {if (enabled) d});
+        final alerts = SpeedCameraAlerts(
+          VoiceSettings.decode(settings.encode()),
+        );
+        final camera = point('test', 121.535, '往東');
+        for (final offset in [20, 0]) {
+          final event = alerts.update(
+            SpeedCameraCandidate(
+              camera,
+              (d + offset).toDouble(),
+              directionSupported: true,
+            ),
+            DateTime.utc(2026, 11, 19, 0, 0, offset == 20 ? 0 : 1),
+          );
+          expect(event?.distanceMeters, enabled && offset == 0 ? d : null);
+        }
+      }
+    }
+  });
+
   test('approximate mobile reference announces its precision', () {
     final parsed = SpeedCameraPoint.fromJson({
       'id': 'mobile:taichung-city:test',
@@ -97,7 +145,7 @@ void main() {
     expect(sample(95, 13)!.speechParts, ['100公尺']);
     expect(sample(45, 15), isNull);
     expect(sample(61, 17, ahead: false), isNull);
-    expect(sample(80, 19, ahead: false)!.speechParts, ['已通過測速照相']);
+    expect(sample(80, 19, ahead: false)!.speechParts, ['通過']);
     expect(sample(85, 21, ahead: false), isNull);
     expect(sample(150, 23), isNull);
   });

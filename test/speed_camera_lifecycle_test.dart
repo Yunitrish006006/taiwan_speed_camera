@@ -172,7 +172,28 @@ void main() {
           await tester.tap(find.byTooltip('測速設定'));
           await tester.pumpAndSettle();
           final voice = find.byKey(const ValueKey('voiceEnabledSetting'));
-          await tester.ensureVisible(voice);
+          final options = find.text('提醒距離與語音提前量');
+          Future<void> scrollToOptions() => tester.scrollUntilVisible(
+            options,
+            120,
+            scrollable: find.byType(Scrollable).last,
+          );
+          await scrollToOptions();
+          await tester.pumpAndSettle();
+          await tester.tap(options);
+          await tester.pumpAndSettle();
+          expect(find.byType(FilterChip), findsNWidgets(20));
+          await tester.tap(find.text('2000'));
+          await tester.tap(find.byKey(const ValueKey('voiceLead')));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('儲存'));
+          await tester.pumpAndSettle();
+          expect(find.text('6 個距離 · 提前 5 秒'), findsOneWidget);
+          await tester.scrollUntilVisible(
+            voice,
+            -120,
+            scrollable: find.byType(Scrollable).last,
+          );
           await tester.tap(voice);
           await tester.pumpAndSettle();
           await tester.pumpWidget(const SizedBox());
@@ -190,7 +211,9 @@ void main() {
           expect(location.settings, isNull);
           await tester.tap(find.byTooltip('測速設定'));
           await tester.pumpAndSettle();
+          await scrollToOptions();
           expect(tester.widget<SwitchListTile>(voice).value, isFalse);
+          expect(find.text('6 個距離 · 提前 5 秒'), findsOneWidget);
           final savedOverlay = find.byKey(
             const ValueKey('overlayEnabledSetting'),
           );
@@ -200,8 +223,20 @@ void main() {
             scrollable: find.byType(Scrollable).last,
           );
           expect(tester.widget<SwitchListTile>(savedOverlay).value, isTrue);
-          await tester.ensureVisible(voice);
+          await tester.scrollUntilVisible(
+            voice,
+            -120,
+            scrollable: find.byType(Scrollable).last,
+          );
           await tester.tap(voice);
+          await tester.pumpAndSettle();
+          await scrollToOptions();
+          await tester.pumpAndSettle();
+          await tester.tap(options);
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('恢復預設'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('儲存'));
           await tester.pumpAndSettle();
           await tester.pageBack();
           await tester.pumpAndSettle();

@@ -12,6 +12,7 @@ import 'speed_camera_data.dart';
 import 'speed_camera_motion.dart';
 import 'speed_camera_repository.dart';
 import 'speed_camera_road_matcher.dart';
+import 'voice_settings.dart';
 
 /// Starts a user-controlled driving session with optional native background location.
 class SpeedCameraPage extends StatefulWidget {
@@ -136,6 +137,9 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
     if (!mounted) return;
     setState(() {
       _officialEnabled = preferences.getBool(_officialEnabledKey) ?? true;
+      _voiceSettings = VoiceSettings.decode(
+        preferences.getStringList(_voiceSettingsKey),
+      );
       _voiceEnabled = preferences.getBool(_voiceEnabledKey) ?? true;
       _continueInBackground =
           preferences.getBool(_backgroundEnabledKey) ?? false;
@@ -354,6 +358,40 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
                               : (value) =>
                                     _saveDrivingOption(_voiceEnabledKey, value),
                         ),
+                      if (_nativeMobile)
+                        ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('提醒距離與語音提前量'),
+                          subtitle: Text(
+                            '${_voiceSettings.distances.length} 個距離 · 提前 ${_voiceSettings.seconds} 秒',
+                          ),
+                          trailing: const Icon(Icons.chevron_right),
+                          enabled:
+                              _drivingPreferencesReady &&
+                              _voiceEnabled &&
+                              !_tracking &&
+                              !_starting &&
+                              !_stopping,
+                          onTap: () async {
+                            final result = await editVoiceSettings(
+                              context,
+                              _voiceSettings,
+                            );
+                            if (result == null || !mounted) return;
+                            final saved = await preferences.setStringList(
+                              _voiceSettingsKey,
+                              result.encode(),
+                            );
+                            if (!mounted) return;
+                            setState(() {
+                              if (saved) _voiceSettings = result;
+                              _drivingSettingsMessage = saved
+                                  ? null
+                                  : '無法儲存設定，請再試一次。';
+                            });
+                            _catalogRevision.value++;
+                          },
+                        ),
                       if (_supportsBackground)
                         SwitchListTile(
                           key: const ValueKey('backgroundEnabledSetting'),
@@ -554,6 +592,8 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
     }
   }
 
+  static const _voiceSettingsKey = 'speed_camera_voice_settings_v1';
+  VoiceSettings _voiceSettings = const VoiceSettings();
   bool _voiceEnabled = true;
   bool _speaking = false;
   List<String>? _pendingSpeech;
@@ -873,7 +913,7 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
       }
       if (!_isVisible) throw StateError('請回到行車畫面後重新開始。');
 
-      _alerts = SpeedCameraAlerts();
+      _alerts = SpeedCameraAlerts(_voiceSettings);
       setState(() {
         _tracking = true;
         _starting = false;
@@ -955,7 +995,9 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
               longitude: position.longitude,
               accuracyMeters: position.accuracy,
               headingDegrees: position.heading,
-              radiusMeters: 1000,
+              radiusMeters: _voiceEnabled
+                  ? _voiceSettings.radius(motionSpeed)
+                  : 1000,
             ),
           )
         : const <SpeedCameraCandidate>[];
@@ -969,6 +1011,7 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
             headingDegrees: position.heading,
           );
     final closest = candidates.where((candidate) {
+      if (candidate.distanceMeters > 1000) return false;
       final cameraRoad = matcher?.cameraRoadId(candidate.point.id);
       return roadId == null || cameraRoad == null || roadId == cameraRoad;
     }).firstOrNull;
@@ -999,6 +1042,7 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
         voiceCandidate,
         position.timestamp,
         trackedDistance: trackedDistance,
+        speedMps: motionSpeed,
       );
       if (event != null) {
         if (_speaking) {

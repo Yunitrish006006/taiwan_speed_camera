@@ -1,4 +1,5 @@
 import 'speed_camera_data.dart';
+import 'voice_settings.dart';
 
 /// Unknown directions remain visible but must not hide a later valid alert.
 SpeedCameraCandidate? selectVoiceCandidate(
@@ -24,7 +25,7 @@ class SpeedCameraVoiceEvent {
   final bool passed;
 
   List<String> get speechParts {
-    if (passed) return const ['已通過測速照相'];
+    if (passed) return const ['通過'];
     final distance = '$distanceMeters公尺';
     if (!introduction) return [distance];
     final kind = point.isOsm
@@ -40,7 +41,8 @@ class SpeedCameraVoiceEvent {
 
 /// Tracks one approaching camera in memory; no location history is persisted.
 class SpeedCameraAlerts {
-  static const _thresholds = [100, 200, 300, 500, 800];
+  SpeedCameraAlerts([this.settings = const VoiceSettings()]);
+  final VoiceSettings settings;
   SpeedCameraPoint? _point;
   double? _previousDistance;
   double? _minimumDistance;
@@ -64,6 +66,7 @@ class SpeedCameraAlerts {
     SpeedCameraCandidate? candidate,
     DateTime sampleTime, {
     double? trackedDistance,
+    double speedMps = 0,
   }) {
     _completed.removeWhere(
       (_, time) => sampleTime.difference(time) >= const Duration(minutes: 4),
@@ -99,7 +102,7 @@ class SpeedCameraAlerts {
       if (candidate == null || candidate.point.id != tracked.id) {
         _previousDistance = trackedDistance;
         _previousAt = sampleTime;
-        if (trackedDistance > 1000 ||
+        if (trackedDistance > settings.radius(speedMps) ||
             (candidate != null &&
                 (_minimumDistance ?? trackedDistance) > 60 &&
                 candidate.distanceMeters + 100 < trackedDistance)) {
@@ -149,10 +152,14 @@ class SpeedCameraAlerts {
         previous - candidate.distanceMeters < 3) {
       return null;
     }
-    final threshold = _thresholds
-        .where((distance) => candidate.distanceMeters <= distance)
+    // Find the current 100 m interval before filtering muted distances.
+    // Joining the route late must not replay a distant selected reminder.
+    final remaining = candidate.distanceMeters - settings.seconds * speedMps;
+    final threshold = VoiceSettings.choices
+        .where((distance) => remaining <= distance)
         .firstOrNull;
     if (threshold == null ||
+        !settings.distances.contains(threshold) ||
         (_lastThreshold != null && threshold >= _lastThreshold!)) {
       return null;
     }
