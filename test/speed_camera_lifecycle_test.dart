@@ -55,6 +55,7 @@ void main() {
             return call.method == 'allowed' ? true : null;
           },
         );
+        Completer<int>? firstSpeech;
         final ttsCalls = <MethodCall>[];
         final exerciseFallback =
             platform == TargetPlatform.android && !background;
@@ -63,6 +64,9 @@ void main() {
           const MethodChannel('flutter_tts'),
           (call) async {
             ttsCalls.add(call);
+            if (call.method == 'speak' && firstSpeech != null) {
+              return firstSpeech.future;
+            }
             if (exerciseFallback) {
               if (call.method == 'getEngines') return ['test.android.tts'];
               if (call.method == 'setEngine') engineSelected = true;
@@ -209,8 +213,10 @@ void main() {
           await tester.pumpAndSettle();
           expect(engineSelected, isTrue);
           expect(
-            ttsCalls.where((call) => call.method == 'speak'),
-            hasLength(1),
+            ttsCalls
+                .where((call) => call.method == 'speak')
+                .map((call) => call.arguments),
+            ['固定測速照相，限速60', '800公尺'],
           );
           ttsCalls.clear();
         }
@@ -250,16 +256,21 @@ void main() {
         location.positions.add(sample(120.9974, 2));
         await tester.pumpAndSettle();
         expect(ttsCalls.where((call) => call.method == 'speak'), isEmpty);
+        firstSpeech = Completer<int>();
         location.positions.add(sample(120.9978, 1));
         await tester.pumpAndSettle();
         expect(ttsCalls.where((call) => call.method == 'speak'), hasLength(1));
         location.positions.add(sample(120.9982, 0));
         await tester.pumpAndSettle();
+        expect(ttsCalls.where((call) => call.method == 'speak'), hasLength(1));
+        firstSpeech.complete(1);
+        firstSpeech = null;
+        await tester.pumpAndSettle();
         expect(
           ttsCalls
               .where((call) => call.method == 'speak')
               .map((call) => call.arguments),
-          ['固定測速照相，限速未提供，距離300公尺', '200公尺'],
+          ['固定測速照相，限速未提供', '300公尺', '200公尺'],
         );
 
         tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);

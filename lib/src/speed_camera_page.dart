@@ -556,7 +556,7 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
 
   bool _voiceEnabled = true;
   bool _speaking = false;
-  String? _pendingSpeech;
+  List<String>? _pendingSpeech;
   int _session = 0;
   String? _message;
   String? _voiceMessage;
@@ -1002,9 +1002,9 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
       );
       if (event != null) {
         if (_speaking) {
-          _pendingSpeech = event.speech;
+          _pendingSpeech = event.speechParts;
         } else {
-          unawaited(_speak(session, speech: event.speech));
+          unawaited(_speak(session, speech: event.speechParts));
         }
       }
     }
@@ -1033,7 +1033,7 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
 
   Future<void> _speak(
     int session, {
-    String speech = '固定測速照相，限速60，800公尺',
+    List<String> speech = const ['固定測速照相，限速60', '800公尺'],
   }) async {
     setState(() {
       _speaking = true;
@@ -1045,9 +1045,13 @@ class _SpeedCameraPageState extends State<SpeedCameraPage>
         throw StateError('zh-TW voice unavailable');
       }
       await _tts.setSpeechRate(0.47);
-      if (!mounted || session != _session) return;
-      final result = await _tts.speak(speech, focus: true);
-      if (result != 1) throw StateError('speech failed');
+      for (final part in speech) {
+        if (!mounted || session != _session || (_tracking && !_voiceEnabled)) {
+          return;
+        }
+        final result = await _tts.speak(part, focus: true);
+        if (result != 1) throw StateError('speech failed');
+      }
     } catch (_) {
       if (mounted && session == _session) {
         setState(() {
