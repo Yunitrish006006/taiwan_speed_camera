@@ -23,10 +23,10 @@ class SpeedCameraVoiceEvent {
   final bool introduction;
   final bool passed;
 
-  String get speech {
-    if (passed) return '已通過測速照相';
+  List<String> get speechParts {
+    if (passed) return const ['已通過測速照相'];
     final distance = '$distanceMeters公尺';
-    if (!introduction) return distance;
+    if (!introduction) return [distance];
     final kind = point.isOsm
         ? '社群測速照相'
         : (point.isMobile ? '移動測速照相' : '固定測速照相');
@@ -34,7 +34,7 @@ class SpeedCameraVoiceEvent {
         ? '限速未提供'
         : '限速${point.speedLimitKmh}';
     final precision = point.isApproximate ? '參考位置，' : '';
-    return '$kind，$precision$limit，距離$distance';
+    return ['$kind，$precision$limit', distance];
   }
 }
 
