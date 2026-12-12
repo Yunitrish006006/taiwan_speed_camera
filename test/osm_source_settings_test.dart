@@ -62,7 +62,11 @@ void main() {
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.getBool('speed_camera_official_enabled_v1'), isFalse);
     expect(prefs.getBool('speed_camera_osm_enabled_v1'), isTrue);
-    await tester.ensureVisible(official);
+    await tester.scrollUntilVisible(
+      official,
+      -120,
+      scrollable: find.byType(Scrollable).last,
+    );
     await tester.tap(official);
     await tester.pumpAndSettle();
     expect(prefs.getBool('speed_camera_official_enabled_v1'), isTrue);
